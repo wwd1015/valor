@@ -4,7 +4,7 @@
   "private": true,
   "description": "Valor Front Office: valuation request intake and tracker (Google Sheets + Apps Script web app)",
   "scripts": {
-    "test": "node --test test/front_office.test.js",
+    "test": "node --test test/front_office.test.js test/mailbox.test.js",
     "preview": "node test/build-preview.js"
   }
 }

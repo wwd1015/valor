@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { makeGmail, makeDrive } = require('./workspace-mock');
 
 function makeSheet(name) {
   const data = []; // array of rows (arrays)
@@ -72,17 +73,20 @@ function load({ user = 'lead@example.com', now } = {}) {
     Session: { getActiveUser: () => ({ getEmail: () => ctx.__user }), getScriptTimeZone: () => 'America/New_York' },
     Utilities: { formatDate },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    GmailApp: { createDraft: (to, subject, body) => { const d = { to, subject, body, id: 'draft-' + (drafts.length + 1) }; drafts.push(d); return { getId: () => d.id }; } },
-    ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyDays() { return this; }, atHour() { return this; }, create() {} }) },
+    GmailApp: makeGmail(drafts),
+    DriveApp: makeDrive(),
+    ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyDays() { return this; }, everyMinutes() { return this; }, atHour() { return this; }, create() {} }), deleteTrigger() {} },
     __user: user,
   };
   vm.createContext(ctx);
   const dir = path.join(__dirname, '..', 'src');
-  for (const f of ['Config.gs', 'Rules.gs', 'Store.gs', 'Api.gs', 'Setup.gs', 'WebApp.gs']) {
+  for (const f of ['Config.gs', 'Rules.gs', 'Store.gs', 'Api.gs', 'Intake.gs', 'Mailbox.gs', 'Setup.gs', 'WebApp.gs']) {
     vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
   }
   ctx.__ss = ss;
   ctx.__drafts = drafts;
+  ctx.__gmail = ctx.GmailApp;
+  ctx.__drive = ctx.DriveApp;
   ctx.__setNow = (d) => { clock = new RealDate(d); };
   return ctx;
 }

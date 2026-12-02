@@ -53,12 +53,13 @@ var Api = (function () {
         deal_size_usd: d.deal_size_usd === '' || d.deal_size_usd === undefined ? '' : +d.deal_size_usd,
         risk_rating: d.risk_rating === '' || d.risk_rating === undefined ? '' : +d.risk_rating,
         due_date: d.due_date || '', thread_link: d.thread_link || '', drive_folder: d.drive_folder || '', notes: d.notes || '',
+        thread_id: d.thread_id || '', intake_source: d.intake_source || 'manual', missing_fields: d.missing_fields || '',
         proposed_in_scope: c.ok ? String(c.in_scope).toUpperCase() : '', proposed_level: c.ok ? c.level : '',
         rule_id: c.ok ? c.rule_id : '', rule_version: c.ok ? c.rule_version : '',
         status: 'pending_signoff', status_since: Store.now(), created_by: opts.actor, updated_at: Store.now(),
       };
       Store.append(SHEETS.requests, row);
-      Store.audit(id, opts.actor, 'created', '', '', '', 'Entered by hand');
+      Store.audit(id, opts.actor, 'created', '', '', '', opts.reason || 'Entered by hand');
       Store.audit(id, 'rules', 'classified', 'scope/level', '',
         c.ok ? (c.in_scope ? 'In scope · level ' + c.level : 'Out of scope') : 'Needs manual review',
         c.ok ? 'Rule ' + c.rule_id + ' v' + c.rule_version + ' (' + c.size_band + ' × ' + c.rating_band + ')' : c.reason);
@@ -90,31 +91,45 @@ var Api = (function () {
         var proposedScope = Rules.truthy(q.proposed_in_scope);
         var newSize = payload.deal_size_usd !== undefined && payload.deal_size_usd !== '' ? +payload.deal_size_usd : q.deal_size_usd;
         var newRR = payload.risk_rating !== undefined && payload.risk_rating !== '' ? +payload.risk_rating : q.risk_rating;
-        var dataChanged = newSize !== q.deal_size_usd || newRR !== q.risk_rating;
-        var proposed = { in_scope: proposedScope, level: q.proposed_level };
+        // filling a blank (data the email did not carry) is entering it; changing a value on file is an override
+        var sizeEntered = q.deal_size_usd === '' && newSize !== '', rrEntered = q.risk_rating === '' && newRR !== '';
+        var sizeChanged = q.deal_size_usd !== '' && newSize !== q.deal_size_usd, rrChanged = q.risk_rating !== '' && newRR !== q.risk_rating;
+        var dataChanged = sizeEntered || rrEntered || sizeChanged || rrChanged;
+        var baseline = { in_scope: proposedScope, level: +q.proposed_level || 0 };
         if (dataChanged) {
           var c = Rules.classify(newSize, newRR, Store.readAll(SHEETS.mapping), Store.today());
-          if (c.ok) proposed = { in_scope: c.in_scope, level: c.level };
+          if (c.ok) {
+            Store.audit(id, 'rules', 'classified', 'scope/level', '', c.in_scope ? 'In scope · level ' + c.level : 'Out of scope',
+              'Rule ' + c.rule_id + ' v' + c.rule_version + ' on the updated data');
+            // with the data only now complete, the grid's new call is the baseline, not the earlier blank one
+            if (q.proposed_in_scope === '' || !(sizeChanged || rrChanged)) baseline = { in_scope: c.in_scope, level: +c.level || 0 };
+            if (q.proposed_in_scope !== '' && (sizeChanged || rrChanged)) baseline = { in_scope: proposedScope, level: +q.proposed_level || 0, regrid: { in_scope: c.in_scope, level: +c.level || 0 } };
+          }
         }
-        var scope = payload.in_scope === undefined ? proposed.in_scope : Rules.truthy(payload.in_scope);
-        var level = payload.level ? +payload.level : +proposed.level;
+        var gridNow = baseline.regrid || baseline;
+        var scope = payload.in_scope === undefined ? gridNow.in_scope : Rules.truthy(payload.in_scope);
+        var level = payload.level ? +payload.level : gridNow.level;
         if (!scope) throw new Error('An out-of-scope request cannot be approved. Reject it or ask the requester.');
         if (!level) throw new Error('Choose a level before approving.');
-        var overridden = dataChanged || scope !== proposedScope || level !== +q.proposed_level;
+        var overridden = sizeChanged || rrChanged || scope !== baseline.in_scope || level !== baseline.level;
         if (overridden && !payload.reason) throw new Error('Give a reason for the change.');
         var owner = payload.owner_email || (Rules.pickReviewer(level, ctx.reviewers, Store.readAll(SHEETS.requests)) || {}).email || '';
         if (!owner) throw new Error('No active reviewer covers level ' + level + '. Check the Reviewers tab.');
-        if (dataChanged) {
-          if (newSize !== q.deal_size_usd) Store.audit(id, ctx.email, 'override', 'deal_size_usd', q.deal_size_usd, newSize, payload.reason);
-          if (newRR !== q.risk_rating) Store.audit(id, ctx.email, 'override', 'risk_rating', q.risk_rating, newRR, payload.reason);
-        }
-        if (scope !== proposedScope) Store.audit(id, ctx.email, 'override', 'in_scope', String(proposedScope).toUpperCase(), 'TRUE', payload.reason);
-        if (level !== +q.proposed_level) Store.audit(id, ctx.email, 'override', 'level', q.proposed_level, level, payload.reason);
+        if (sizeEntered) Store.audit(id, ctx.email, 'data_entered', 'deal_size_usd', '', newSize, 'Not in the request email');
+        if (rrEntered) Store.audit(id, ctx.email, 'data_entered', 'risk_rating', '', newRR, 'Not in the request email');
+        if (sizeChanged) Store.audit(id, ctx.email, 'override', 'deal_size_usd', q.deal_size_usd, newSize, payload.reason);
+        if (rrChanged) Store.audit(id, ctx.email, 'override', 'risk_rating', q.risk_rating, newRR, payload.reason);
+        if (scope !== baseline.in_scope) Store.audit(id, ctx.email, 'override', 'in_scope', String(baseline.in_scope).toUpperCase(), 'TRUE', payload.reason);
+        if (level !== baseline.level) Store.audit(id, ctx.email, 'override', 'level', baseline.level || '', level, payload.reason);
+        var stillMissing = String(q.missing_fields || '').split(/,\s*/).filter(function (k) {
+          return k && !((k === 'deal_size_usd' && newSize !== '') || (k === 'risk_rating' && newRR !== ''));
+        }).join(', ');
         Store.audit(id, ctx.email, overridden ? 'signed_off_override' : 'signed_off', 'scope/level', '', 'In scope · level ' + level,
           payload.reason || (q.status === 'reply_received' ? 'Original decision confirmed after reply' : 'Confirmed as proposed'));
         Store.audit(id, ctx.email, 'assigned', 'owner_email', q.owner_email, owner, payload.owner_email ? 'Chosen by lead' : 'Auto: lightest load in level ' + level + ' pool');
         setStatus(q, to, ctx.email, '', { deal_size_usd: newSize, risk_rating: newRR, in_scope: 'TRUE', level: level,
-          signed_off_by: ctx.email, signed_off_at: Store.now(), decision_reason: payload.reason || '', owner_email: owner });
+          signed_off_by: ctx.email, signed_off_at: Store.now(), decision_reason: payload.reason || '', owner_email: owner,
+          missing_fields: stillMissing });
         out.owner_email = owner;
       } else if (action === 'ask') {
         requireLead(ctx);
@@ -134,6 +149,17 @@ var Api = (function () {
       }
       refreshComputed();
       return out;
+    });
+  }
+
+  /** The mailbox saw the requester reply: Awaiting requester -> Reply received. Only this one move is automatic. */
+  function systemReply(id, note) {
+    return Store.withLock(function () {
+      var q = findRequest(id);
+      if (Rules.nextStatus(q.status, 'reply') !== 'reply_received') return null;
+      setStatus(q, 'reply_received', 'mailbox', note || 'Requester replied');
+      refreshComputed();
+      return { request_id: id, status: 'reply_received' };
     });
   }
 
@@ -274,7 +300,7 @@ var Api = (function () {
     return d.toISOString().slice(0, 10) + 'T09:00:00';
   }
 
-  return { createRequest: createRequest, act: act, updateFields: updateFields, board: board, requestDetail: requestDetail,
+  return { createRequest: createRequest, act: act, systemReply: systemReply, updateFields: updateFields, board: board, requestDetail: requestDetail,
     preview: preview, bootstrap: bootstrap, applyDemoProgress_: applyDemoProgress_, durations: durations, enrich: enrich };
 })();
 

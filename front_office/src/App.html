@@ -51,6 +51,7 @@
     return '<div class="num">' + day(q.due_date) + '</div>' + sub;
   }
   function find(id) { return S.board.requests.filter(function (q) { return q.request_id === id; })[0]; }
+  var missingData = function (q) { return q.deal_size_usd === '' || q.risk_rating === ''; };
   var needsSignoff = function (q) { return q.status === 'pending_signoff' || q.status === 'reply_received'; };
 
   // ── shell ──
@@ -149,10 +150,10 @@
         var l = q.level || q.proposed_level;
         return '<tr data-open="' + esc(q.request_id) + '" class="' + (q.open ? '' : 'closed') + '" tabindex="0">' +
           '<td class="prio' + (q.priority && q.priority <= 3 ? ' top' : '') + '">' + (q.priority || '') + '</td>' +
-          '<td><div class="co">' + esc(q.company) + '</div><div class="rid">' + esc(q.request_id) + ' · ' + esc(q.requester_name || '—') + '</div></td>' +
+          '<td><div class="co">' + esc(q.company) + '</div><div class="rid">' + esc(q.request_id) + ' · ' + esc(q.requester_name || '—') + (q.intake_source === 'mailbox' ? ' · email' : '') + '</div></td>' +
           '<td class="r num">' + money(q.deal_size_usd) + '</td><td class="r num">' + esc(q.risk_rating === '' ? '—' : q.risk_rating) + '</td>' +
           '<td>' + lvl(l, !q.level && !!l) + (q.proposed_in_scope === 'FALSE' && !q.level ? '<span class="badge warn" style="margin-left:4px">Out</span>' : '') + '</td>' +
-          '<td>' + statusBadge(q) + '<div class="due-sub">' + (q.open && q.days_in_status !== '' ? q.days_in_status + ' bd in status' : '') + '</div></td>' +
+          '<td>' + statusBadge(q) + (q.open && missingData(q) ? ' <span class="badge warn">Needs data</span>' : '') + '<div class="due-sub">' + (q.open && q.days_in_status !== '' ? q.days_in_status + ' bd in status' : '') + '</div></td>' +
           '<td class="owner">' + esc(nameOf(q.owner_email)) + '</td>' +
           '<td>' + dueCell(q) + '</td>' +
           '<td class="num">' + (q.open ? day(q.projected_finish) : '') + '</td>' +
@@ -177,7 +178,7 @@
     var lastNote = replyNote(q);
     var verdict = unknown ? '<span class="verdict pending">Needs manual review</span>' :
       proposedIn ? '<span class="verdict concur">In scope · Level ' + esc(q.proposed_level) + '</span>' : '<span class="verdict concur_with_exceptions">Out of scope</span>';
-    var lead = S.boot.user.isLead;
+    var lead = S.boot.user.isLead, needData = missingData(q);
     var html = '<div class="gate" data-gate="' + esc(q.request_id) + '"><div class="gate-top"><div><span class="eyebrow">' + esc(q.request_id) + ' · ' + esc(q.status_label) + '</span>' +
       '<div class="band-name" style="font-size:1.4rem">' + esc(q.company) + '</div>' +
       '<div class="band-sub">' + esc(q.requester_name || '—') + ' · received ' + day(q.received_date) + ' · due ' + day(q.due_date) + ' ' + rag(q.risk_flag) + '</div></div>' +
@@ -185,24 +186,26 @@
     html += '<div class="gate-grid"><div>';
     html += '<div class="band-stats" style="margin-bottom:14px">' +
       mini('Deal size', money(q.deal_size_usd)) + mini('Risk rating', q.risk_rating === '' ? '—' : esc(q.risk_rating)) + mini('Due', day(q.due_date)) + '</div>';
+    if (needData) html += '<div class="notice accent">' + (q.deal_size_usd === '' && q.risk_rating === '' ? 'Deal size and risk rating were' : q.deal_size_usd === '' ? 'Deal size was' : 'Risk rating was') +
+      ' not in the request email. Enter them below and the grid sets scope and level.</div>';
     if (reply) html += '<div class="reply-note"><span class="eyebrow">Requester replied</span><div>' + esc(lastNote || 'See the email thread.') + '</div></div>';
     html += '</div><div><div class="proposal"><span class="eyebrow">' + (reply ? 'Original decision' : 'Grid proposes') + '</span><div style="margin-top:6px">' + verdict + '</div>' +
       '<div class="why">' + (q.rule_id ? 'Rule ' + esc(q.rule_id) + ' v' + esc(q.rule_version) : 'No rule matched: deal size or rating missing, or off the grid.') + '</div></div></div></div>';
     if (!lead) return html + '</div>';
     html += '<div class="btn-row" style="margin-top:14px">' +
       (proposedIn ? '<button class="btn primary" type="button" data-act="approve" data-id="' + esc(q.request_id) + '">' + (reply ? 'Confirm original and assign' : 'Confirm and assign') + '</button>' : '') +
-      '<button class="btn" type="button" data-toggle="ov-' + esc(q.request_id) + '">' + (reply ? 'Override with new values' : 'Override') + '</button>' +
+      (needData ? '' : '<button class="btn" type="button" data-toggle="ov-' + esc(q.request_id) + '">' + (reply ? 'Override with new values' : 'Override') + '</button>') +
       '<button class="btn" type="button" data-act="ask" data-id="' + esc(q.request_id) + '">Ask requester</button>' +
       (!proposedIn ? '<button class="btn" type="button" data-act="reject" data-id="' + esc(q.request_id) + '">Reject as out of scope</button>' : '') +
       '</div>';
-    html += '<div class="override-box hidden" id="ov-' + esc(q.request_id) + '"><div class="row3">' +
+    html += '<div class="override-box' + (needData ? '' : ' hidden') + '" id="ov-' + esc(q.request_id) + '"><div class="row3">' +
       field('Deal size (USD)', '<input class="inp" type="number" min="0" step="1000000" data-f="deal_size_usd" value="' + esc(q.deal_size_usd) + '">') +
       field('Risk rating', '<input class="inp" type="number" min="1" max="10" data-f="risk_rating" value="' + esc(q.risk_rating) + '">') +
       field('Level', '<select class="inp" data-f="level"><option value="">From grid</option>' + [1, 2, 3].map(function (l) { return '<option value="' + l + '">Level ' + l + '</option>'; }).join('') + '</select>') +
       '</div><div class="row2">' +
       field('Owner', '<select class="inp" data-f="owner_email"><option value="">Auto-assign</option>' + S.boot.reviewers.filter(function (r) { return r.active; }).map(function (r) { return '<option value="' + esc(r.email) + '">' + esc(r.name) + ' (levels ' + esc(r.levels) + ')</option>'; }).join('') + '</select>') +
-      field('Reason <span class="req">*</span>', '<input class="inp" data-f="reason" placeholder="Why the call changes">') +
-      '</div><button class="btn primary" type="button" data-act="override" data-id="' + esc(q.request_id) + '">Approve with override</button></div>';
+      field(needData ? 'Reason (only if you change the grid’s call)' : 'Reason <span class="req">*</span>', '<input class="inp" data-f="reason" placeholder="Why the call changes">') +
+      '</div><button class="btn primary" type="button" data-act="override" data-id="' + esc(q.request_id) + '">' + (needData ? 'Approve and assign' : 'Approve with override') + '</button></div>';
     return html + '</div>';
   }
 
@@ -319,7 +322,8 @@
     if (acts.length) html += '<div class="btn-row" style="margin-bottom:18px">' + acts.join('') + '</div>';
 
     html += '<div class="grid-2"><div><h3 class="step-title" style="font-size:1.125rem;margin-bottom:8px">Details</h3><dl class="facts">' +
-      dl('Received', day(q.received_date)) + dl('Scope', q.in_scope === 'TRUE' ? 'In scope' : q.in_scope === 'FALSE' ? 'Out of scope' : 'Proposed: ' + (q.proposed_in_scope === 'TRUE' ? 'in scope' : q.proposed_in_scope === 'FALSE' ? 'out of scope' : 'needs review')) +
+      dl('Received', day(q.received_date) + (q.intake_source === 'mailbox' ? ' · from the shared mailbox' : ' · entered by hand')) +
+      (q.missing_fields ? dl('Missing', '<span class="badge warn">' + esc(q.missing_fields.replace(/_usd/g, '').replace(/_/g, ' ')) + '</span>') : '') + dl('Scope', q.in_scope === 'TRUE' ? 'In scope' : q.in_scope === 'FALSE' ? 'Out of scope' : 'Proposed: ' + (q.proposed_in_scope === 'TRUE' ? 'in scope' : q.proposed_in_scope === 'FALSE' ? 'out of scope' : 'needs review')) +
       dl('Rule', q.rule_id ? esc(q.rule_id) + ' v' + esc(q.rule_version) : '—') +
       dl('Signed off', q.signed_off_by ? esc(nameOf(q.signed_off_by)) + ' · ' + stamp(q.signed_off_at) : '—') +
       (q.decision_reason ? dl('Reason', esc(q.decision_reason)) : '') +
@@ -333,8 +337,8 @@
     return html + '</div>';
   }
   function dl(k, v) { return '<dt>' + k + '</dt><dd>' + v + '</dd>'; }
-  var GROUP = { created: 'input', classified: 'run', status_change: 'workflow', override: 'input', signed_off: 'workflow', signed_off_override: 'workflow', assigned: 'run', draft_created: 'agent', edit: 'input' };
-  var EVENT_LABEL = { created: 'Created', classified: 'Grid', status_change: 'Status', override: 'Override', signed_off: 'Signed off', signed_off_override: 'Signed off with override', assigned: 'Assigned', draft_created: 'Email drafted', edit: 'Edited' };
+  var GROUP = { created: 'input', classified: 'run', status_change: 'workflow', override: 'input', signed_off: 'workflow', signed_off_override: 'workflow', assigned: 'run', draft_created: 'agent', edit: 'input', data_entered: 'input', attachments_saved: 'run', filed: 'run' };
+  var EVENT_LABEL = { created: 'Created', classified: 'Grid', status_change: 'Status', override: 'Override', signed_off: 'Signed off', signed_off_override: 'Signed off with override', assigned: 'Assigned', draft_created: 'Email drafted', edit: 'Edited', data_entered: 'Data entered', attachments_saved: 'Attachments saved', filed: 'Filed in Drive' };
   function auditItem(e) {
     var change = e.event === 'status_change' ? esc(statusLabel(e.from_value) || 'New') + ' → <b>' + esc(statusLabel(e.to_value)) + '</b>' :
       e.field && (e.from_value !== '' || e.to_value !== '') ? esc(e.field) + ': ' + (e.from_value !== '' ? esc(e.event === 'assigned' ? nameOf(e.from_value) : e.from_value) + ' → ' : '') + '<b>' + esc(e.event === 'assigned' ? nameOf(e.to_value) : e.to_value) + '</b>' : '';
@@ -448,8 +452,9 @@
       if (String(p.deal_size_usd) === String(q.deal_size_usd)) delete p.deal_size_usd;
       if (String(p.risk_rating) === String(q.risk_rating)) delete p.risk_rating;
       p.in_scope = true;
-      if (!p.reason) { toast('Give a reason for the override.', 'error'); box.querySelector('[data-f="reason"]').focus(); return; }
-      return doAct(id, 'approve', p, function (r) { return q.company + ' approved with override; assigned to ' + nameOf(r.owner_email) + '.'; });
+      if (!p.reason && !missingData(q)) { toast('Give a reason for the override.', 'error'); box.querySelector('[data-f="reason"]').focus(); return; }
+      var entering = missingData(q);
+      return doAct(id, 'approve', p, function (r) { return q.company + (entering && !p.reason ? ' signed off with the entered data; assigned to ' : ' approved with override; assigned to ') + nameOf(r.owner_email) + '.'; });
     }
     if (a === 'ask') return reasonModal('Ask the requester', 'A clarification email is saved as a Gmail draft in the thread. Nothing is sent.', 'What needs confirming', false,
       function (v) { doAct(id, 'ask', { reason: v }, function () { return 'Draft saved; ' + q.company + ' is awaiting the requester.'; }); },

@@ -30,7 +30,7 @@ const browserMock = `
 })();
 </script>`;
 
-const backend = ['Config.gs', 'Rules.gs', 'Store.gs', 'Api.gs', 'Setup.gs'].map(read).join('\n;\n');
+const backend = ['Config.gs', 'Rules.gs', 'Store.gs', 'Api.gs', 'Intake.gs', 'Setup.gs'].map(read).join('\n;\n');
 const wire = `
 <script>
 ${backend}

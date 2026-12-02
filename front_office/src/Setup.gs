@@ -8,6 +8,8 @@ function onOpen() {
     .addItem('Set up tabs', 'setupTracker')
     .addItem('Add demo requests', 'seedDemoRequests')
     .addItem('Refresh priority and risk', 'refreshComputed')
+    .addSeparator()
+    .addItem('Mailbox: dry run (reads only)', 'mailboxDryRun')
     .addToUi();
 }
 
@@ -19,8 +21,24 @@ function setupTracker() {
   ensureTab_(ss, SHEETS.stages, STAGE_COLUMNS, placeholderStages_());
   ensureTab_(ss, SHEETS.audit, AUDIT_COLUMNS, []);
   ensureTab_(ss, SHEETS.settings, ['key', 'value'], Object.keys(DEFAULT_SETTINGS).map(function (k) { return [k, DEFAULT_SETTINGS[k]]; }));
+  migrate_(ss);
   var def = ss.getSheetByName('Sheet1');
   if (def && def.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(def);
+}
+
+/** Brings a phase 1 sheet up to date: adds missing Requests columns and Settings keys, never removes or reorders. */
+function migrate_(ss) {
+  var req = ss.getSheetByName(SHEETS.requests);
+  if (req && req.getLastRow() > 0) {
+    var head = req.getRange(1, 1, 1, req.getLastColumn()).getValues()[0];
+    var add = REQUEST_COLUMNS.filter(function (c) { return head.indexOf(c) < 0; });
+    if (add.length) req.getRange(1, head.length + 1, 1, add.length).setValues([add]).setFontWeight('bold');
+  }
+  var set = ss.getSheetByName(SHEETS.settings);
+  if (set && set.getLastRow() > 0) {
+    var keys = set.getRange(1, 1, set.getLastRow(), 1).getValues().map(function (r) { return r[0]; });
+    Object.keys(DEFAULT_SETTINGS).forEach(function (k) { if (keys.indexOf(k) < 0) set.appendRow([k, DEFAULT_SETTINGS[k]]); });
+  }
 }
 
 function ensureTab_(ss, name, headers, rows) {
@@ -96,6 +114,8 @@ function demoRequests_() {
     { company: 'Meridian Retail Group', requester_name: 'Rosa Diaz', requester_email: 'rosa.diaz@example.com', deal_size_usd: 140e6, risk_rating: 9, due_date: d(4) },
     { company: 'Bluepeak Software', requester_name: 'Tom Hale', requester_email: 'tom.hale@example.com', deal_size_usd: 18e6, risk_rating: 5, due_date: d(15) },
     { company: 'Quarry Lane Materials', requester_name: 'Ana Ruiz', requester_email: 'ana.ruiz@example.com', deal_size_usd: 60e6, risk_rating: 4, due_date: d(6) },
+    { company: 'Northgate Industrial Supply', requester_name: 'Maya Brooks', requester_email: 'maya.brooks@example.com', due_date: d(11),
+      intake_source: 'mailbox', missing_fields: 'deal_size_usd, risk_rating', notes: 'Demo of a request read from the shared mailbox.' },
     { company: 'Silverbrook Retail Partners', requester_name: 'Ben Okafor', requester_email: 'ben.okafor@example.com', deal_size_usd: 44e6, risk_rating: 8, due_date: d(-1) },
   ];
 }

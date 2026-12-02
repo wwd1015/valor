@@ -26,6 +26,8 @@ var REQUEST_COLUMNS = [
   'in_scope', 'level', 'signed_off_by', 'signed_off_at', 'decision_reason',
   'owner_email', 'status', 'status_since', 'created_by', 'updated_at', 'valor_case_id',
   'priority', 'risk_flag', 'projected_finish',
+  // phase 2: mailbox and Drive
+  'thread_id', 'intake_source', 'missing_fields', 'drive_filed_at',
 ];
 
 var MAPPING_COLUMNS = ['rule_id', 'size_band', 'size_min_usd', 'size_max_usd', 'rating_band', 'rating_min', 'rating_max',
@@ -68,5 +70,18 @@ var DEFAULT_SETTINGS = {
   watch_days: '2',              // slack at or under this many business days = Watch
   observed_min_sample: '8',     // switch a stage to observed medians once this many cases finish it
   clarification_subject: 'Valuation request {request_id}: please confirm details',
+  // ── phase 2: mailbox and Drive. Built, NOT wired: mailbox_mode stays 'off' until someone changes it here. ──
+  mailbox_mode: 'off',          // off | dry_run (report only, writes nothing) | live
+  // PLACEHOLDER: the shared mailbox address and the search that finds new requests
+  mailbox_address: 'valuation-requests@example.com',
+  mailbox_query: 'to:valuation-requests@example.com newer_than:30d',
+  mailbox_batch: '25',          // threads per run (Apps Script runs are capped at 6 minutes)
+  reply_detection: 'TRUE',      // a requester reply in the thread moves Awaiting requester -> Reply received
+  label_prefix: 'VR',           // PLACEHOLDER: Gmail labels become VR/New, VR/Filed, ...
+  // PLACEHOLDER: Drive folder IDs (the long id in the folder's URL). Blank = attachments are not saved.
+  drive_intake_folder_id: '',   // every request's attachments land here on arrival
+  drive_filed_folder_id: '',    // on sign-off the request folder moves here, under a year folder
+  folder_name_template: '{request_id} {company}',           // PLACEHOLDER: the team's naming rule
+  filed_name_template: '{request_id} {company} L{level}',   // name after sign-off
   clarification_body: 'Hi {requester_name},\n\nThanks for the valuation request for {company}. Before we take it on, please confirm the details below, or reply with any changes:\n\n- Deal size: {deal_size}\n- Risk rating: {risk_rating}\n- Requested date: {due_date}\n\n{reason}\n\nThanks,\nValuation team',
 };

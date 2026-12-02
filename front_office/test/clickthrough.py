@@ -21,6 +21,11 @@ async def main():
         await pg.fill('#ov-VR-2026-0006 [data-f="reason"]', 'Requester confirmed rating moved to 7')
         await pg.click('#ov-VR-2026-0006 [data-act="override"]'); await pg.wait_for_timeout(800)
         print('toast3:', await pg.locator('.toast').last.inner_text())
+        # 2b. Northgate came from the mailbox without deal data: enter it, approve with no reason
+        await pg.fill('#ov-VR-2026-0008 [data-f="deal_size_usd"]', '60000000')
+        await pg.fill('#ov-VR-2026-0008 [data-f="risk_rating"]', '5')
+        await pg.click('#ov-VR-2026-0008 [data-act="override"]'); await pg.wait_for_timeout(800)
+        print('toast2b:', await pg.locator('.toast').last.inner_text())
         await pg.screenshot(path=str(pathlib.Path(__file__).resolve().parent.parent / 'shots') + '/7-signoff-empty.png')
         # 3. Tidewater: requester replied -> back to sign-off
         await pg.goto(URL + '#queue'); await pg.wait_for_timeout(300)
@@ -33,7 +38,7 @@ async def main():
         await pg.select_option('#viewAs', 'drew@example.com'); await pg.wait_for_timeout(900)
         print('reviewer sees approve buttons:', await pg.locator('[data-act="approve"]').count())
         await pg.goto(URL + '#queue'); await pg.wait_for_timeout(500)
-        await pg.click('tr[data-open="VR-2026-0008"]'); await pg.wait_for_timeout(600)
+        await pg.click('tr[data-open="VR-2026-0009"]'); await pg.wait_for_timeout(600)
         await pg.click('#sheet [data-act="deliver"]'); await pg.wait_for_timeout(800)
         print('toast4:', await pg.locator('.toast').last.inner_text())
         await pg.screenshot(path=str(pathlib.Path(__file__).resolve().parent.parent / 'shots') + '/9-reviewer.png')

@@ -8,6 +8,7 @@ var Store = (function () {
   function tz() { return ss().getSpreadsheetTimeZone() || Session.getScriptTimeZone(); }
   function today() { return Utilities.formatDate(new Date(), tz(), 'yyyy-MM-dd'); }
   function now() { return Utilities.formatDate(new Date(), tz(), "yyyy-MM-dd'T'HH:mm:ss"); }
+  function stamp(d) { return Utilities.formatDate(d, tz(), "yyyy-MM-dd'T'HH:mm:ss"); }
 
   function sheet(name) {
     var sh = ss().getSheetByName(name);
@@ -88,6 +89,6 @@ var Store = (function () {
 
   function sheetUrl() { return ss().getUrl(); }
 
-  return { today: today, now: now, readAll: readAll, append: append, update: update, writeColumn: writeColumn,
+  return { today: today, now: now, stamp: stamp, readAll: readAll, append: append, update: update, writeColumn: writeColumn,
     settings: settings, audit: audit, withLock: withLock, currentUser: currentUser, sheetUrl: sheetUrl };
 })();
