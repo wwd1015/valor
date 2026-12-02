@@ -99,7 +99,7 @@ test('observed medians replace placeholders only past the sample size', () => {
 test('end to end: create, sign off with override, ask, reply, confirm, work, audit trail', () => {
   const g = fresh('lead@example.com');
   const v = 'lead@example.com';
-  const { request_id: id } = parse(g.api_create({ company: 'Acme', requester_name: 'Pat', requester_email: 'pat@x.com',
+  const { request_id: id } = parse(g.api_create({ company: 'Acme', requester_name: 'Pat', requester_email: 'pat@example.com',
     deal_size_usd: 30e6, risk_rating: 6, due_date: '2026-12-31' }, v));
   assert.equal(id, 'VR-2026-0001');
   let b = parse(g.api_board(v));

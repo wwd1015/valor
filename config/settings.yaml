@@ -2,7 +2,7 @@
 
 app:
   title: Valor
-  subtitle: Independent valuation review
+  subtitle: Back Office · valuation review
   institution: Generic Commercial Bank      # mock; no real institution
   currency: USD
   units: millions                            # all money figures are USD millions

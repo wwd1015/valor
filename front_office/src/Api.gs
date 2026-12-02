@@ -254,15 +254,15 @@ var Api = (function () {
     var byCo = {};
     Store.readAll(SHEETS.requests).forEach(function (q) { byCo[q.company] = q.request_id; });
     var go = function (co, steps) { steps.forEach(function (s) { act(byCo[co], s[0], s[1] || {}, lead); }); };
-    go('Harbor Freight Logistics', [['approve'], ['start']]);
-    go('Northwind Foods', [['approve']]);
-    go('Crestline Medical Devices', [['approve'], ['start']]);
-    go('Pioneer Packaging', [['ask', { reason: 'Deal size and rating fall outside the review grid. Please confirm the exposure.' }]]);
-    go('Bluewater Marine', [['ask', { reason: 'Rating in the attachment differs from the email.' }], ['reply', { note: 'Requester says the rating moved to 7 at the last review.' }]]);
-    go('Granite Peak Materials', [['approve'], ['start'], ['deliver']]);
-    go('Lakeshore Retail Partners', [['approve'], ['start']]);
+    go('Harbor Point Logistics', [['approve'], ['start']]);
+    go('Cedar Ridge Foods', [['approve']]);
+    go('Ironvale Manufacturing', [['approve'], ['start']]);
+    go('Tidewater Packaging', [['ask', { reason: 'Deal size and rating fall outside the review grid. Please confirm the exposure.' }]]);
+    go('Bluepeak Software', [['ask', { reason: 'Rating in the attachment differs from the email.' }], ['reply', { note: 'Requester says the rating moved to 7 at the last review.' }]]);
+    go('Quarry Lane Materials', [['approve'], ['start'], ['deliver']]);
+    go('Silverbrook Retail Partners', [['approve'], ['start']]);
     // backdate how long some have sat in their current status, so the risk flags have something to show
-    var back = { 'Crestline Medical Devices': 6, 'Harbor Freight Logistics': 3, 'Lakeshore Retail Partners': 7 };
+    var back = { 'Ironvale Manufacturing': 6, 'Harbor Point Logistics': 3, 'Silverbrook Retail Partners': 7 };
     Store.readAll(SHEETS.requests).forEach(function (q) {
       if (back[q.company]) Store.update(SHEETS.requests, q._row, { status_since: shiftBack_(back[q.company]) });
     });

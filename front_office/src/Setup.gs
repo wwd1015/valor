@@ -89,13 +89,13 @@ function demoRequests_() {
   var today = Store.today();
   var d = function (n) { return Rules.addBusinessDays(today, n); };
   return [
-    { company: 'Harbor Freight Logistics', requester_name: 'Jordan Pike', requester_email: 'jordan.pike@example.com', deal_size_usd: 85e6, risk_rating: 6, due_date: d(9), notes: 'Refinance; EV supports the collateral value.' },
-    { company: 'Northwind Foods', requester_name: 'Sam Ortega', requester_email: 'sam.ortega@example.com', deal_size_usd: 32e6, risk_rating: 7, due_date: d(7) },
-    { company: 'Crestline Medical Devices', requester_name: 'Priya Natarajan', requester_email: 'priya.n@example.com', deal_size_usd: 210e6, risk_rating: 8, due_date: d(4) },
-    { company: 'Pioneer Packaging', requester_name: 'Lee Chen', requester_email: 'lee.chen@example.com', deal_size_usd: 6e6, risk_rating: 3, due_date: d(12) },
-    { company: 'Summit Hospitality Group', requester_name: 'Rosa Diaz', requester_email: 'rosa.diaz@example.com', deal_size_usd: 140e6, risk_rating: 9, due_date: d(4) },
-    { company: 'Bluewater Marine', requester_name: 'Tom Hale', requester_email: 'tom.hale@example.com', deal_size_usd: 18e6, risk_rating: 5, due_date: d(15) },
-    { company: 'Granite Peak Materials', requester_name: 'Ana Ruiz', requester_email: 'ana.ruiz@example.com', deal_size_usd: 60e6, risk_rating: 4, due_date: d(6) },
-    { company: 'Lakeshore Retail Partners', requester_name: 'Ben Okafor', requester_email: 'ben.okafor@example.com', deal_size_usd: 44e6, risk_rating: 8, due_date: d(-1) },
+    { company: 'Harbor Point Logistics', requester_name: 'Jordan Pike', requester_email: 'jordan.pike@example.com', deal_size_usd: 85e6, risk_rating: 6, due_date: d(9), notes: 'Refinance; EV supports the collateral value.' },
+    { company: 'Cedar Ridge Foods', requester_name: 'Sam Ortega', requester_email: 'sam.ortega@example.com', deal_size_usd: 32e6, risk_rating: 7, due_date: d(7) },
+    { company: 'Ironvale Manufacturing', requester_name: 'Priya Natarajan', requester_email: 'priya.n@example.com', deal_size_usd: 210e6, risk_rating: 8, due_date: d(4) },
+    { company: 'Tidewater Packaging', requester_name: 'Lee Chen', requester_email: 'lee.chen@example.com', deal_size_usd: 6e6, risk_rating: 3, due_date: d(12) },
+    { company: 'Meridian Retail Group', requester_name: 'Rosa Diaz', requester_email: 'rosa.diaz@example.com', deal_size_usd: 140e6, risk_rating: 9, due_date: d(4) },
+    { company: 'Bluepeak Software', requester_name: 'Tom Hale', requester_email: 'tom.hale@example.com', deal_size_usd: 18e6, risk_rating: 5, due_date: d(15) },
+    { company: 'Quarry Lane Materials', requester_name: 'Ana Ruiz', requester_email: 'ana.ruiz@example.com', deal_size_usd: 60e6, risk_rating: 4, due_date: d(6) },
+    { company: 'Silverbrook Retail Partners', requester_name: 'Ben Okafor', requester_email: 'ben.okafor@example.com', deal_size_usd: 44e6, risk_rating: 8, due_date: d(-1) },
   ];
 }
