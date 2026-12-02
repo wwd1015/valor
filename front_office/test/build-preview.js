@@ -40,7 +40,7 @@ window.__frontOfficeMock = { api_bootstrap: api_bootstrap, api_board: api_board,
   api_create: api_create, api_act: api_act, api_update: api_update };
 </script>`;
 
-let html = read('Index.html').replace(/<\?!= include\('(\w+)'\); \?>/g, (_, n) => (n === 'App' ? browserMock + wire + read('App.html') : read(n + '.html')));
+let html = read('Index.html').replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">\n  <title>Valor Front Office</title>').replace(/<\?!= include\('(\w+)'\); \?>/g, (_, n) => (n === 'App' ? browserMock + wire + read('App.html') : read(n + '.html')));
 fs.mkdirSync(path.join(__dirname, '..', 'preview'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, '..', 'preview', 'index.html'), html);
 console.log('preview/index.html', html.length, 'bytes');
