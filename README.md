@@ -8,6 +8,11 @@ challenge and approval is on the record.
 
 **All data, names and numbers are mock.** The bank is "Generic Commercial Bank".
 
+Valor has two parts:
+
+- **Back Office** (this Python app): the valuation review itself.
+- **[Front Office](front_office/README.md)**: request intake and tracking (scope and level, team lead sign-off, assignment, priority, delivery risk), built as a Google Sheet with an Apps Script web app because it has to live where the requests and files are.
+
 - New here? Read the **[user guide](docs/USER_GUIDE.md)**: setup, a full walkthrough, and how to swap in real data.
 - Working on the code with Claude Code? See **[CLAUDE.md](CLAUDE.md)**.
 
@@ -189,6 +194,7 @@ valor/report/      findings builder and renderers (HTML, .docx, Markdown)
 valor/service.py   every state change (cases, inputs, runs, recommendations, opinion, challenges, maker-checker)
 valor/ui/          Dash app: app.py (shell, callbacks, file routes), pages/, components.py, charts.py, assets/
 apps_script/       Google Workspace hook (placeholder)
+front_office/      Front Office: Apps Script tracker (src/), Node tests on an in-memory Sheet (test/), README
 scripts/           seed mock data, build the workbook, seed demo cases
 tests/             engine, workbook parity, workflow / maker-checker / challenges / audit
 var/               runtime data (SQLite, reports, agent run logs); gitignored

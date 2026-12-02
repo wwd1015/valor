@@ -1,0 +1,509 @@
+<script>
+(function () {
+  'use strict';
+
+  // ── server bridge: google.script.run in Apps Script, window.__frontOfficeMock in the local preview ──
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      var done = function (s) { var r = JSON.parse(s); r.ok ? resolve(r.data) : reject(new Error(r.error)); };
+      if (window.google && google.script && google.script.run) {
+        var runner = google.script.run.withSuccessHandler(done).withFailureHandler(function (e) { reject(e); });
+        runner[fn].apply(runner, args);
+      } else if (window.__frontOfficeMock) {
+        setTimeout(function () { try { done(window.__frontOfficeMock[fn].apply(null, args)); } catch (e) { reject(e); } }, 0);
+      } else reject(new Error('No backend'));
+    });
+  }
+
+  var S = { boot: null, board: null, view: 'queue', filter: 'active', owner: '', level: '', viewAs: '', openId: null };
+  try { S.viewAs = localStorage.getItem('valorFO.viewAs') || ''; } catch (e) {}
+
+  // ── formatting ──
+  var esc = function (v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  function money(v) {
+    if (v === '' || v === null || v === undefined || isNaN(+v)) return '—';
+    var n = +v;
+    if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';
+    return '$' + n.toLocaleString('en-US');
+  }
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function day(s) { if (!s) return '—'; s = String(s); return MONTHS[+s.slice(5, 7) - 1] + ' ' + (+s.slice(8, 10)); }
+  function stamp(s) { if (!s) return ''; s = String(s); return day(s) + (s.length > 10 ? ' · ' + s.slice(11, 16) : ''); }
+  function nameOf(email) {
+    if (!email) return '—';
+    var r = (S.boot.reviewers || []).filter(function (x) { return x.email === email; })[0];
+    return r ? r.name : email;
+  }
+  function lvl(l, proposed) { return l ? '<span class="lvl l' + esc(l) + (proposed ? ' proposed' : '') + '" title="Level ' + esc(l) + (proposed ? ' (proposed)' : '') + '">' + esc(l) + '</span>' : '<span class="muted">—</span>'; }
+  var RISK = { late: ['red', 'Late'], at_risk: ['red', 'At risk'], watch: ['amber', 'Watch'], on_track: ['green', 'On track'], done: ['grey', 'Done'], no_date: ['grey', 'No date'] };
+  function rag(f) { var r = RISK[f] || ['grey', f]; return '<span class="rag ' + r[0] + '">' + r[1] + '</span>'; }
+  var STATUS_TONE = { pending_signoff: 'warn', reply_received: 'warn', awaiting_requester: '', assigned: 'accent', in_valuation: 'accent', delivered: 'good', closed: '', rejected: 'bad' };
+  function statusBadge(q) { return '<span class="badge ' + (STATUS_TONE[q.status] || '') + '">' + esc(q.status_label) + '</span>'; }
+  function dueCell(q) {
+    if (!q.due_date) return '<span class="muted">—</span>';
+    var sub = '';
+    if (q.open && q.days_to_due !== '') {
+      var d = +q.days_to_due;
+      sub = d < 0 ? '<div class="due-sub bad">' + (-d) + ' bd overdue</div>' : '<div class="due-sub">' + (d === 0 ? 'today' : 'in ' + d + ' bd') + '</div>';
+    }
+    return '<div class="num">' + day(q.due_date) + '</div>' + sub;
+  }
+  function find(id) { return S.board.requests.filter(function (q) { return q.request_id === id; })[0]; }
+  var needsSignoff = function (q) { return q.status === 'pending_signoff' || q.status === 'reply_received'; };
+
+  // ── shell ──
+  function toast(msg, kind) {
+    var t = document.createElement('div');
+    t.className = 'toast ' + (kind || 'ok'); t.setAttribute('role', 'status'); t.textContent = msg;
+    document.getElementById('toastHost').appendChild(t);
+    setTimeout(function () { t.remove(); }, 7000);
+  }
+  function busy(on, text) {
+    document.getElementById('busyText').textContent = text || 'Working…';
+    document.getElementById('busy').classList.toggle('hidden', !on);
+  }
+  function fail(e) { busy(false); toast(e.message || String(e), 'error'); }
+
+  function renderNav() {
+    document.querySelectorAll('[data-nav]').forEach(function (a) { a.classList.toggle('on', a.dataset.nav === S.view && a.classList.contains('masthead-link')); });
+    var n = S.board ? S.board.requests.filter(needsSignoff).length : 0;
+    var c = document.getElementById('signoffCount');
+    c.textContent = n; c.classList.toggle('hidden', !n);
+    var wrap = document.getElementById('viewAsWrap');
+    var u = S.boot.user;
+    var role = u.isLead ? 'Team lead' : 'Reviewer';
+    if (S.boot.demo) {
+      wrap.innerHTML = '<label for="viewAs">View as</label><select class="inp compact" id="viewAs">' +
+        S.boot.reviewers.map(function (r) { return '<option value="' + esc(r.email) + '"' + (r.email === u.email ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') +
+        '</select><span class="mode-chip">' + role + '</span>';
+      document.getElementById('viewAs').onchange = function (e) {
+        S.viewAs = e.target.value;
+        try { localStorage.setItem('valorFO.viewAs', S.viewAs); } catch (x) {}
+        start();
+      };
+    } else {
+      wrap.innerHTML = '<span class="stamp">' + esc(u.name) + '</span><span class="mode-chip">' + role + '</span>';
+    }
+    document.getElementById('demoBanner').classList.toggle('hidden', !S.boot.demo);
+  }
+
+  function render() {
+    renderNav();
+    var page = document.getElementById('page');
+    var v = { queue: viewQueue, signoff: viewSignoff, rules: viewRules, team: viewTeam }[S.view] || viewQueue;
+    page.innerHTML = v();
+    bind(page);
+    if (S.openId) openSheet(S.openId, true);
+  }
+
+  // ── Queue ──
+  var FILTERS = [
+    ['active', 'Active', function (q) { return q.open; }],
+    ['action', 'Needs sign-off', needsSignoff],
+    ['waiting', 'Awaiting requester', function (q) { return q.status === 'awaiting_requester'; }],
+    ['work', 'In work', function (q) { return q.status === 'assigned' || q.status === 'in_valuation'; }],
+    ['risk', 'At risk or late', function (q) { return q.open && (q.risk_flag === 'at_risk' || q.risk_flag === 'late'); }],
+    ['done', 'Done', function (q) { return !q.open; }],
+    ['all', 'All', function () { return true; }],
+  ];
+
+  function viewQueue() {
+    var b = S.board, k = b.kpis, reqs = b.requests;
+    var kpi = function (label, value, hint, tone, filter) {
+      return '<div class="kpi' + (filter ? ' click' : '') + '"' + (filter ? ' data-filter="' + filter + '"' : '') + '><div class="kpi-label">' + label + '</div><div class="kpi-value ' + (tone || '') + '">' + value + '</div>' +
+        (hint ? '<div class="kpi-hint">' + hint + '</div>' : '') + '</div>';
+    };
+    var f = FILTERS.filter(function (x) { return x[0] === S.filter; })[0] || FILTERS[0];
+    var rows = reqs.filter(f[2]).filter(function (q) { return (!S.owner || q.owner_email === S.owner) && (!S.level || String(q.level || q.proposed_level) === S.level); });
+    rows.sort(function (a, b) {
+      if (a.open !== b.open) return a.open ? -1 : 1;
+      if (a.open) return (a.priority || 999) - (b.priority || 999);
+      return String(b.status_since) < String(a.status_since) ? -1 : 1;
+    });
+    var owners = {};
+    reqs.forEach(function (q) { if (q.owner_email) owners[q.owner_email] = 1; });
+
+    var html = '<div class="page-head"><div><span class="eyebrow">' + esc(day(b.today)) + ' · priority by due date</span><h1 class="page-title">Request queue</h1></div>' +
+      '<div class="btn-row"><a class="btn small" href="' + esc(S.boot.sheetUrl) + '" target="_blank" rel="noopener">Open the sheet</a></div></div>';
+    html += '<div class="kpis">' +
+      kpi('Open requests', k.open, k.due_week + ' due in the next 5 business days', '', 'active') +
+      kpi('Needs sign-off', k.needs_signoff, 'Team lead decision', k.needs_signoff ? 'warn' : '', 'action') +
+      kpi('Awaiting requester', k.awaiting, 'Clarification sent', '', 'waiting') +
+      kpi('At risk', k.at_risk, 'Expected finish after due date', k.at_risk ? 'bad' : '', 'risk') +
+      kpi('Late', k.late, 'Past due, still open', k.late ? 'bad' : '', 'risk') +
+      kpi('Delivered', k.delivered_30d, 'Delivered or closed', '', 'done') +
+      '</div>';
+    html += '<div class="toolbar"><div class="chips">' + FILTERS.map(function (x) {
+      var n = reqs.filter(x[2]).length;
+      return '<button type="button" class="chip' + (x[0] === S.filter ? ' on' : '') + '" data-filter="' + x[0] + '">' + x[1] + '<span class="n">' + n + '</span></button>';
+    }).join('') + '</div><div class="btn-row">' +
+      '<select class="inp compact" id="fOwner" aria-label="Owner"><option value="">All owners</option>' + Object.keys(owners).map(function (e) { return '<option value="' + esc(e) + '"' + (e === S.owner ? ' selected' : '') + '>' + esc(nameOf(e)) + '</option>'; }).join('') + '</select>' +
+      '<select class="inp compact" id="fLevel" aria-label="Level"><option value="">All levels</option>' + ['1', '2', '3'].map(function (l) { return '<option value="' + l + '"' + (l === S.level ? ' selected' : '') + '>Level ' + l + '</option>'; }).join('') + '</select>' +
+      '</div></div>';
+    if (!rows.length) return html + '<div class="panel" style="padding-top:20px"><div class="empty">Nothing here. Try another filter.</div></div>';
+    html += '<div class="panel" style="padding-top:8px"><div class="tbl-wrap"><table class="tbl queue"><thead><tr>' +
+      '<th>#</th><th>Request</th><th class="r">Deal size</th><th class="r">RR</th><th>Lvl</th><th>Status</th><th>Owner</th><th>Due</th><th>Expected</th><th>Risk</th></tr></thead><tbody>' +
+      rows.map(function (q) {
+        var l = q.level || q.proposed_level;
+        return '<tr data-open="' + esc(q.request_id) + '" class="' + (q.open ? '' : 'closed') + '" tabindex="0">' +
+          '<td class="prio' + (q.priority && q.priority <= 3 ? ' top' : '') + '">' + (q.priority || '') + '</td>' +
+          '<td><div class="co">' + esc(q.company) + '</div><div class="rid">' + esc(q.request_id) + ' · ' + esc(q.requester_name || '—') + '</div></td>' +
+          '<td class="r num">' + money(q.deal_size_usd) + '</td><td class="r num">' + esc(q.risk_rating === '' ? '—' : q.risk_rating) + '</td>' +
+          '<td>' + lvl(l, !q.level && !!l) + (q.proposed_in_scope === 'FALSE' && !q.level ? '<span class="badge warn" style="margin-left:4px">Out</span>' : '') + '</td>' +
+          '<td>' + statusBadge(q) + '<div class="due-sub">' + (q.open && q.days_in_status !== '' ? q.days_in_status + ' bd in status' : '') + '</div></td>' +
+          '<td class="owner">' + esc(nameOf(q.owner_email)) + '</td>' +
+          '<td>' + dueCell(q) + '</td>' +
+          '<td class="num">' + (q.open ? day(q.projected_finish) : '') + '</td>' +
+          '<td>' + rag(q.risk_flag) + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+    return html;
+  }
+
+  // ── Sign-off ──
+  function viewSignoff() {
+    var list = S.board.requests.filter(needsSignoff).sort(function (a, b) { return (a.priority || 999) - (b.priority || 999); });
+    var html = '<div class="page-head"><div><span class="eyebrow">Team lead</span><h1 class="page-title">Scope and level sign-off</h1>' +
+      '<p class="page-lede">Confirm the grid\'s call, or override it with a reason. Nothing is filed or sent until you act.</p></div></div>';
+    if (!S.boot.user.isLead) html += '<div class="notice accent">You are viewing as a reviewer. Only the team lead can sign off.</div>';
+    if (!list.length) return html + '<div class="empty">No requests waiting for sign-off.</div>';
+    return html + '<div class="gates">' + list.map(gateCard).join('') + '</div>';
+  }
+
+  function gateCard(q) {
+    var proposedIn = q.proposed_in_scope === 'TRUE', unknown = q.proposed_in_scope === '';
+    var reply = q.status === 'reply_received';
+    var lastNote = replyNote(q);
+    var verdict = unknown ? '<span class="verdict pending">Needs manual review</span>' :
+      proposedIn ? '<span class="verdict concur">In scope · Level ' + esc(q.proposed_level) + '</span>' : '<span class="verdict concur_with_exceptions">Out of scope</span>';
+    var lead = S.boot.user.isLead;
+    var html = '<div class="gate" data-gate="' + esc(q.request_id) + '"><div class="gate-top"><div><span class="eyebrow">' + esc(q.request_id) + ' · ' + esc(q.status_label) + '</span>' +
+      '<div class="band-name" style="font-size:1.4rem">' + esc(q.company) + '</div>' +
+      '<div class="band-sub">' + esc(q.requester_name || '—') + ' · received ' + day(q.received_date) + ' · due ' + day(q.due_date) + ' ' + rag(q.risk_flag) + '</div></div>' +
+      '<button class="btn small" type="button" data-open="' + esc(q.request_id) + '">Open</button></div>';
+    html += '<div class="gate-grid"><div>';
+    html += '<div class="band-stats" style="margin-bottom:14px">' +
+      mini('Deal size', money(q.deal_size_usd)) + mini('Risk rating', q.risk_rating === '' ? '—' : esc(q.risk_rating)) + mini('Due', day(q.due_date)) + '</div>';
+    if (reply) html += '<div class="reply-note"><span class="eyebrow">Requester replied</span><div>' + esc(lastNote || 'See the email thread.') + '</div></div>';
+    html += '</div><div><div class="proposal"><span class="eyebrow">' + (reply ? 'Original decision' : 'Grid proposes') + '</span><div style="margin-top:6px">' + verdict + '</div>' +
+      '<div class="why">' + (q.rule_id ? 'Rule ' + esc(q.rule_id) + ' v' + esc(q.rule_version) : 'No rule matched: deal size or rating missing, or off the grid.') + '</div></div></div></div>';
+    if (!lead) return html + '</div>';
+    html += '<div class="btn-row" style="margin-top:14px">' +
+      (proposedIn ? '<button class="btn primary" type="button" data-act="approve" data-id="' + esc(q.request_id) + '">' + (reply ? 'Confirm original and assign' : 'Confirm and assign') + '</button>' : '') +
+      '<button class="btn" type="button" data-toggle="ov-' + esc(q.request_id) + '">' + (reply ? 'Override with new values' : 'Override') + '</button>' +
+      '<button class="btn" type="button" data-act="ask" data-id="' + esc(q.request_id) + '">Ask requester</button>' +
+      (!proposedIn ? '<button class="btn" type="button" data-act="reject" data-id="' + esc(q.request_id) + '">Reject as out of scope</button>' : '') +
+      '</div>';
+    html += '<div class="override-box hidden" id="ov-' + esc(q.request_id) + '"><div class="row3">' +
+      field('Deal size (USD)', '<input class="inp" type="number" min="0" step="1000000" data-f="deal_size_usd" value="' + esc(q.deal_size_usd) + '">') +
+      field('Risk rating', '<input class="inp" type="number" min="1" max="10" data-f="risk_rating" value="' + esc(q.risk_rating) + '">') +
+      field('Level', '<select class="inp" data-f="level"><option value="">From grid</option>' + [1, 2, 3].map(function (l) { return '<option value="' + l + '">Level ' + l + '</option>'; }).join('') + '</select>') +
+      '</div><div class="row2">' +
+      field('Owner', '<select class="inp" data-f="owner_email"><option value="">Auto-assign</option>' + S.boot.reviewers.filter(function (r) { return r.active; }).map(function (r) { return '<option value="' + esc(r.email) + '">' + esc(r.name) + ' (levels ' + esc(r.levels) + ')</option>'; }).join('') + '</select>') +
+      field('Reason <span class="req">*</span>', '<input class="inp" data-f="reason" placeholder="Why the call changes">') +
+      '</div><button class="btn primary" type="button" data-act="override" data-id="' + esc(q.request_id) + '">Approve with override</button></div>';
+    return html + '</div>';
+  }
+
+  function replyNote(q) {
+    var ev = (S.events && S.events[q.request_id]) || [];
+    var r = ev.filter(function (e) { return e.event === 'status_change' && e.to_value === 'reply_received'; })[0];
+    return r ? r.reason : '';
+  }
+  function mini(label, value) { return '<div class="mini"><div class="mini-label">' + label + '</div><div class="mini-value">' + value + '</div></div>'; }
+  function field(label, input, help) { return '<div class="field"><label>' + label + '</label>' + input + (help ? '<div class="help">' + help + '</div>' : '') + '</div>'; }
+
+  // ── Rules ──
+  function viewRules() {
+    var b = S.board, m = b.mapping;
+    var sizes = [], ratings = [];
+    m.forEach(function (r) {
+      if (!sizes.some(function (s) { return s.band === r.size_band; })) sizes.push({ band: r.size_band, min: +r.size_min_usd });
+      if (!ratings.some(function (s) { return s.band === r.rating_band; })) ratings.push({ band: r.rating_band, min: +r.rating_min });
+    });
+    sizes.sort(function (a, b) { return b.min - a.min; });
+    ratings.sort(function (a, b) { return a.min - b.min; });
+    var cell = function (s, r) { return m.filter(function (x) { return x.size_band === s && x.rating_band === r; })[0]; };
+    var html = '<div class="page-head"><div><span class="eyebrow">Mapping tab · placeholder</span><h1 class="page-title">Scope and level rules</h1>' +
+      '<p class="page-lede">Deal size by risk rating decides whether a request is in scope and which level it gets. Edit the Mapping tab; add a new version rather than changing a row.</p></div></div>';
+    html += '<div class="panel"><div class="panel-head"><div><h2 class="panel-title">The grid</h2><p class="panel-desc">Rows are deal-size bands, columns are risk-rating bands (1 is strongest). Each band includes its lower edge.</p></div></div>' +
+      '<div class="grid-wrap"><table class="matrix"><thead><tr><th></th>' + ratings.map(function (r) { return '<th>' + esc(r.band) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      sizes.map(function (s) {
+        return '<tr><th class="row">' + esc(s.band) + '</th>' + ratings.map(function (r) {
+          var c = cell(s.band, r.band);
+          if (!c) return '<td class="out"><div class="cell-l">?</div></td>';
+          var inS = /^(true|yes|1)$/i.test(String(c.in_scope));
+          return '<td class="' + (inS ? 'l' + esc(c.level) : 'out') + '"><div class="cell-l">' + (inS ? 'L' + esc(c.level) : 'Out') + '</div><div class="cell-id">' + esc(c.rule_id) + ' v' + esc(c.version) + '</div></td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div><div class="axis-note">Larger deals at the top, weaker ratings to the right.</div></div>';
+    var src = b.durations.source;
+    html += '<div class="panel"><div class="panel-head"><div><h2 class="panel-title">Expected time per stage</h2><p class="panel-desc">Business days. Placeholders switch to observed medians once enough cases finish a stage; this is what the at-risk flag uses.</p></div></div>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Stage</th><th class="r">Level 1</th><th class="r">Level 2</th><th class="r">Level 3</th><th>Source</th></tr></thead><tbody>' +
+      b.stages.map(function (st) {
+        var t = b.durations.table[st.stage] || {};
+        var s = src[st.stage] || {};
+        var sources = [1, 2, 3].map(function (l) { return s[l]; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ');
+        return '<tr><td>' + esc(st.label) + '</td>' + [1, 2, 3].map(function (l) { return '<td class="r num">' + esc(t[l]) + '</td>'; }).join('') + '<td><span class="badge' + (/observed/.test(sources) ? ' good' : '') + '">' + esc(sources) + '</span></td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+    return html;
+  }
+
+  // ── Team ──
+  function viewTeam() {
+    var team = S.board.team, max = Math.max.apply(null, team.map(function (t) { return t.open; }).concat([4]));
+    var html = '<div class="page-head"><div><span class="eyebrow">Reviewers tab</span><h1 class="page-title">Team and workload</h1>' +
+      '<p class="page-lede">New work goes to the reviewer with the lightest open load in the level\'s pool.</p></div></div>';
+    html += '<div class="cards wide">' + team.map(function (t) {
+      return '<div class="card' + (t.at_risk ? ' sev-high' : '') + '"><div class="card-top"><div><div class="card-title">' + esc(t.name) + '</div><div class="card-metric">' + esc(t.role) + '</div></div>' +
+        (t.active ? '' : '<span class="badge">Inactive</span>') + '</div>' +
+        '<div class="big" style="margin-top:12px">' + t.open + '<span class="muted small" style="font-family:var(--font);margin-left:8px">open</span></div>' +
+        '<div class="load" title="' + t.open + ' open, ' + t.at_risk + ' at risk or late"><span style="width:' + ((t.open - t.at_risk) / max * 100) + '%"></span><span class="risk" style="width:' + (t.at_risk / max * 100) + '%"></span></div>' +
+        '<div class="card-foot"><span>Levels</span><span class="pool">' + (String(t.levels).trim() ? String(t.levels).split(/[,;\s]+/).filter(Boolean).map(function (l) { return lvl(l); }).join('') : '<span class="muted">Signs off only</span>') + '</span></div>' +
+        (t.at_risk ? '<div class="kpi-hint bad">' + t.at_risk + ' at risk or late</div>' : '') + '</div>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  // ── Request sheet ──
+  var STEPS = [['signoff', 'Sign-off'], ['assigned', 'Assigned'], ['in_valuation', 'In valuation'], ['delivered', 'Delivered'], ['closed', 'Closed']];
+  function stepper(q) {
+    var order = STEPS.map(function (s) { return s[0]; });
+    var cur = { pending_signoff: 0, awaiting_requester: 0, reply_received: 0, assigned: 1, in_valuation: 2, delivered: 3, closed: 4, rejected: 0 }[q.status];
+    return '<div class="stepper">' + STEPS.map(function (s, i) {
+      var cls = i < cur ? 'done' : i === cur ? 'now' : '';
+      if (i === 0 && (q.status === 'awaiting_requester' || q.status === 'reply_received')) cls += ' side';
+      var label = i === 0 && q.status !== 'pending_signoff' && cur === 0 ? q.status_label : s[1];
+      return '<div class="st ' + cls + '"><i></i>' + esc(label) + '</div>';
+    }).join('') + '</div>';
+  }
+
+  function openSheet(id, keepScroll) {
+    var q = find(id);
+    if (!q) { S.openId = null; return; }
+    S.openId = id;
+    var ov = document.getElementById('sheetOverlay'), sh = document.getElementById('sheet');
+    sh.innerHTML = sheetHtml(q, null);
+    ov.classList.add('open'); document.body.classList.add('sheet-open');
+    bind(sh);
+    call('api_request', id).then(function (d) {
+      S.events = S.events || {}; S.events[id] = d.events;
+      if (S.openId === id) { sh.innerHTML = sheetHtml(q, d.events); bind(sh); }
+    }).catch(fail);
+    if (!keepScroll) sh.scrollTop = 0;
+  }
+  function closeSheet() {
+    S.openId = null;
+    document.getElementById('sheetOverlay').classList.remove('open');
+    document.body.classList.remove('sheet-open');
+  }
+
+  function sheetHtml(q, events) {
+    var u = S.boot.user, owner = u.email === q.owner_email;
+    var html = '<div class="sheet-head"><div><div class="band-badges">' + statusBadge(q) + rag(q.risk_flag) + (q.priority ? '<span class="badge">Priority ' + q.priority + '</span>' : '') + '</div>' +
+      '<h2 class="band-name" id="sheetTitle">' + esc(q.company) + '</h2><div class="band-sub"><span class="rid">' + esc(q.request_id) + '</span> · ' + esc(q.requester_name || '—') +
+      (q.requester_email ? ' &lt;' + esc(q.requester_email) + '&gt;' : '') + '</div></div><button class="sheet-close" type="button" data-close aria-label="Close">×</button></div>';
+    html += '<div class="sheet-body">' + stepper(q);
+    html += '<div class="band-stats" style="margin-bottom:18px">' + mini('Deal size', money(q.deal_size_usd)) + mini('Risk rating', q.risk_rating === '' ? '—' : esc(q.risk_rating)) +
+      mini('Level', q.level ? esc(q.level) : (q.proposed_level ? esc(q.proposed_level) + '<small class="muted">proposed</small>' : '—')) +
+      mini('Due', day(q.due_date)) + mini('Expected finish', q.open ? day(q.projected_finish) : '—') + mini('Owner', esc(nameOf(q.owner_email))) + '</div>';
+
+    // actions
+    var acts = [];
+    if (needsSignoff(q) && u.isLead) acts.push('<a class="btn primary" href="#signoff" data-nav="signoff">Go to sign-off</a>');
+    if (q.status === 'awaiting_requester' && u.isLead) acts.push('<button class="btn primary" type="button" data-act="reply" data-id="' + esc(q.request_id) + '">Requester replied</button>');
+    if (q.status === 'assigned' && (owner || u.isLead)) acts.push('<button class="btn primary" type="button" data-act="start" data-id="' + esc(q.request_id) + '">Start valuation</button>');
+    if (q.status === 'in_valuation' && (owner || u.isLead)) acts.push('<button class="btn primary" type="button" data-act="deliver" data-id="' + esc(q.request_id) + '">Mark delivered</button>');
+    if (q.status === 'delivered' && (owner || u.isLead)) acts.push('<button class="btn" type="button" data-act="close" data-id="' + esc(q.request_id) + '">Close</button>');
+    if (u.isLead && q.open) acts.push('<button class="btn" type="button" data-edit="' + esc(q.request_id) + '">Edit due date or owner</button>');
+    if (acts.length) html += '<div class="btn-row" style="margin-bottom:18px">' + acts.join('') + '</div>';
+
+    html += '<div class="grid-2"><div><h3 class="step-title" style="font-size:1.125rem;margin-bottom:8px">Details</h3><dl class="facts">' +
+      dl('Received', day(q.received_date)) + dl('Scope', q.in_scope === 'TRUE' ? 'In scope' : q.in_scope === 'FALSE' ? 'Out of scope' : 'Proposed: ' + (q.proposed_in_scope === 'TRUE' ? 'in scope' : q.proposed_in_scope === 'FALSE' ? 'out of scope' : 'needs review')) +
+      dl('Rule', q.rule_id ? esc(q.rule_id) + ' v' + esc(q.rule_version) : '—') +
+      dl('Signed off', q.signed_off_by ? esc(nameOf(q.signed_off_by)) + ' · ' + stamp(q.signed_off_at) : '—') +
+      (q.decision_reason ? dl('Reason', esc(q.decision_reason)) : '') +
+      dl('In status', q.days_in_status === '' ? '—' : esc(q.days_in_status) + ' business days') +
+      dl('Email thread', q.thread_link ? '<a href="' + esc(q.thread_link) + '" target="_blank" rel="noopener">Open in Gmail</a>' : '<span class="muted">Phase 2</span>') +
+      dl('Drive folder', q.drive_folder ? '<a href="' + esc(q.drive_folder) + '" target="_blank" rel="noopener">Open folder</a>' : '<span class="muted">Phase 2</span>') +
+      dl('Valor case', q.valor_case_id ? esc(q.valor_case_id) : '—') +
+      (q.notes ? dl('Notes', esc(q.notes)) : '') + '</dl></div>';
+    html += '<div><h3 class="step-title" style="font-size:1.125rem;margin-bottom:8px">Audit trail</h3>' +
+      (events ? (events.length ? events.map(auditItem).join('') : '<div class="muted small">No events.</div>') : '<div class="muted small">Loading…</div>') + '</div></div>';
+    return html + '</div>';
+  }
+  function dl(k, v) { return '<dt>' + k + '</dt><dd>' + v + '</dd>'; }
+  var GROUP = { created: 'input', classified: 'run', status_change: 'workflow', override: 'input', signed_off: 'workflow', signed_off_override: 'workflow', assigned: 'run', draft_created: 'agent', edit: 'input' };
+  var EVENT_LABEL = { created: 'Created', classified: 'Grid', status_change: 'Status', override: 'Override', signed_off: 'Signed off', signed_off_override: 'Signed off with override', assigned: 'Assigned', draft_created: 'Email drafted', edit: 'Edited' };
+  function auditItem(e) {
+    var change = e.event === 'status_change' ? esc(statusLabel(e.from_value) || 'New') + ' → <b>' + esc(statusLabel(e.to_value)) + '</b>' :
+      e.field && (e.from_value !== '' || e.to_value !== '') ? esc(e.field) + ': ' + (e.from_value !== '' ? esc(e.event === 'assigned' ? nameOf(e.from_value) : e.from_value) + ' → ' : '') + '<b>' + esc(e.event === 'assigned' ? nameOf(e.to_value) : e.to_value) + '</b>' : '';
+    return '<div class="audit-item" data-group="' + (GROUP[e.event] || '') + '" style="grid-template-columns:1fr"><div><span class="audit-event">' + esc(EVENT_LABEL[e.event] || e.event) + '</span>' +
+      '<span class="audit-time">' + stamp(e.timestamp) + ' · ' + esc(e.actor === 'rules' ? 'Rules' : nameOf(e.actor)) + '</span></div>' +
+      (change ? '<div class="audit-change">' + change + '</div>' : '') + (e.reason ? '<div class="audit-why">' + esc(e.reason) + '</div>' : '') + '</div>';
+  }
+  function statusLabel(k) { var s = (S.boot.statuses || []).filter(function (x) { return x.key === k; })[0]; return s ? s.label : k; }
+
+  // ── modals ──
+  function modal(html) {
+    document.getElementById('modal').innerHTML = html;
+    document.getElementById('modalBackdrop').classList.remove('hidden');
+    bind(document.getElementById('modal'));
+    var first = document.querySelector('#modal input, #modal textarea, #modal select');
+    if (first) first.focus();
+  }
+  function closeModal() { document.getElementById('modalBackdrop').classList.add('hidden'); }
+
+  function newRequestModal() {
+    var t = S.board.today;
+    modal('<div class="modal-head"><h2 class="modal-title">New valuation request</h2><div class="panel-desc">Entered by hand in phase 1. From phase 2 the mailbox fills this in.</div></div><div class="modal-body"><form id="newForm">' +
+      field('Company <span class="req">*</span>', '<input class="inp" name="company" required>') +
+      '<div class="row2">' + field('Requester', '<input class="inp" name="requester_name">') + field('Requester email', '<input class="inp" type="email" name="requester_email">') + '</div>' +
+      '<div class="row3">' + field('Deal size (USD)', '<input class="inp" type="number" min="0" step="1000000" name="deal_size_usd" placeholder="e.g. 45000000">') +
+      field('Risk rating', '<input class="inp" type="number" min="1" max="10" name="risk_rating" placeholder="1–10">') +
+      field('Due date', '<input class="inp" type="date" name="due_date" min="' + esc(t) + '">') + '</div>' +
+      '<div class="preview na" id="preview">Enter deal size and rating to see scope and level.</div>' +
+      field('Notes', '<textarea class="inp" name="notes" style="min-height:64px"></textarea>') +
+      '<div class="btn-row"><button class="btn primary" type="submit">Create request</button><button class="btn link" type="button" data-close-modal>Cancel</button></div></form></div>');
+    var form = document.getElementById('newForm'), timer;
+    var data = function () { var o = {}; new FormData(form).forEach(function (v, k) { o[k] = v; }); return o; };
+    form.addEventListener('input', function (e) {
+      if (e.target.name !== 'deal_size_usd' && e.target.name !== 'risk_rating') return;
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var d = data(), p = document.getElementById('preview');
+        if (!d.deal_size_usd || !d.risk_rating) { p.className = 'preview na'; p.textContent = 'Enter deal size and rating to see scope and level.'; return; }
+        call('api_preview', d, S.viewAs).then(function (c) {
+          if (!c.ok) { p.className = 'preview na'; p.textContent = c.reason + '. It will go to sign-off for manual review.'; return; }
+          p.className = 'preview ' + (c.in_scope ? 'in' : 'out');
+          p.innerHTML = c.in_scope ? '<b>In scope · Level ' + esc(c.level) + '</b> by rule ' + esc(c.rule_id) + ' (' + esc(c.size_band) + ' × ' + esc(c.rating_band) + ').' + (c.suggested_owner ? ' After sign-off it would go to ' + esc(c.suggested_owner) + '.' : '') :
+            '<b>Out of scope</b> by rule ' + esc(c.rule_id) + '. The lead can ask the requester or reject it.';
+        }).catch(fail);
+      }, 250);
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      busy(true, 'Creating request…');
+      call('api_create', data(), S.viewAs).then(function (r) {
+        closeModal(); toast(r.request_id + ' created and waiting for sign-off.');
+        return refresh().then(function () { openSheet(r.request_id); });
+      }).catch(fail);
+    });
+  }
+
+  function reasonModal(title, desc, label, required, onOk, prefill) {
+    modal('<div class="modal-head"><h2 class="modal-title">' + esc(title) + '</h2><div class="panel-desc">' + esc(desc) + '</div></div><div class="modal-body"><form id="rForm">' +
+      field(esc(label) + (required ? ' <span class="req">*</span>' : ''), '<textarea class="inp" name="reason"' + (required ? ' required' : '') + '>' + esc(prefill || '') + '</textarea>') +
+      '<div class="btn-row"><button class="btn primary" type="submit">Continue</button><button class="btn link" type="button" data-close-modal>Cancel</button></div></form></div>');
+    document.getElementById('rForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = e.target.reason.value.trim();
+      if (required && !v) return;
+      closeModal(); onOk(v);
+    });
+  }
+
+  function editModal(id) {
+    var q = find(id);
+    modal('<div class="modal-head"><h2 class="modal-title">Edit ' + esc(q.company) + '</h2><div class="panel-desc">Changes are logged with your reason.</div></div><div class="modal-body"><form id="eForm">' +
+      '<div class="row2">' + field('Due date', '<input class="inp" type="date" name="due_date" value="' + esc(q.due_date) + '">') +
+      field('Owner', '<select class="inp" name="owner_email"><option value="">—</option>' + S.boot.reviewers.map(function (r) { return '<option value="' + esc(r.email) + '"' + (r.email === q.owner_email ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select>') + '</div>' +
+      field('Valor case ID', '<input class="inp" name="valor_case_id" value="' + esc(q.valor_case_id) + '">') +
+      field('Reason <span class="req">*</span>', '<input class="inp" name="reason" required>') +
+      '<div class="btn-row"><button class="btn primary" type="submit">Save</button><button class="btn link" type="button" data-close-modal>Cancel</button></div></form></div>');
+    document.getElementById('eForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target;
+      busy(true, 'Saving…');
+      call('api_update', id, { due_date: f.due_date.value, owner_email: f.owner_email.value, valor_case_id: f.valor_case_id.value }, f.reason.value.trim(), S.viewAs)
+        .then(function (r) { closeModal(); toast(r.changed.length ? 'Saved: ' + r.changed.join(', ') : 'Nothing changed.'); return refresh(); }).catch(fail);
+    });
+  }
+
+  function draftModal(d) {
+    modal('<div class="modal-head"><h2 class="modal-title">' + (d.created ? 'Draft saved in Gmail' : 'Clarification text') + '</h2><div class="panel-desc">' +
+      (d.created ? 'Nothing was sent. Review the draft in Gmail and send it from there.' : esc(d.note)) + '</div></div><div class="modal-body">' +
+      field('Subject', '<div class="draft-box">' + esc(d.subject) + '</div>') + field('Body', '<div class="draft-box">' + esc(d.body) + '</div>') +
+      '<div class="btn-row">' + (d.created ? '<a class="btn primary" href="' + esc(d.url) + '" target="_blank" rel="noopener">Open Gmail drafts</a>' : '') +
+      '<button class="btn" type="button" data-close-modal>Done</button></div></div>');
+  }
+
+  // ── actions ──
+  function doAct(id, action, payload, msg) {
+    busy(true, 'Saving…');
+    return call('api_act', id, action, payload || {}, S.viewAs).then(function (r) {
+      busy(false);
+      if (r.draft) draftModal(r.draft);
+      toast(msg(r));
+      return refresh();
+    }).catch(fail);
+  }
+
+  function onAct(btn) {
+    var id = btn.dataset.id, a = btn.dataset.act, q = find(id);
+    if (a === 'approve') return doAct(id, 'approve', {}, function (r) { return q.company + ' signed off and assigned to ' + nameOf(r.owner_email) + '.'; });
+    if (a === 'override') {
+      var box = document.getElementById('ov-' + id), p = {};
+      box.querySelectorAll('[data-f]').forEach(function (el) { if (el.value !== '') p[el.dataset.f] = el.value; });
+      if (String(p.deal_size_usd) === String(q.deal_size_usd)) delete p.deal_size_usd;
+      if (String(p.risk_rating) === String(q.risk_rating)) delete p.risk_rating;
+      p.in_scope = true;
+      if (!p.reason) { toast('Give a reason for the override.', 'error'); box.querySelector('[data-f="reason"]').focus(); return; }
+      return doAct(id, 'approve', p, function (r) { return q.company + ' approved with override; assigned to ' + nameOf(r.owner_email) + '.'; });
+    }
+    if (a === 'ask') return reasonModal('Ask the requester', 'A clarification email is saved as a Gmail draft in the thread. Nothing is sent.', 'What needs confirming', false,
+      function (v) { doAct(id, 'ask', { reason: v }, function () { return 'Draft saved; ' + q.company + ' is awaiting the requester.'; }); },
+      q.proposed_in_scope === 'FALSE' ? 'Deal size and rating fall outside our review grid. Please confirm the exposure and rating.' : '');
+    if (a === 'reject') return reasonModal('Reject as out of scope', 'The request is closed as rejected and the reason is logged.', 'Reason', true,
+      function (v) { doAct(id, 'reject', { reason: v }, function () { return q.company + ' rejected.'; }); });
+    if (a === 'reply') return reasonModal('Requester replied', 'The request goes back to sign-off, where you confirm the original call or override it.', 'What they said', false,
+      function (v) { doAct(id, 'reply', { note: v }, function () { return q.company + ' is back in sign-off.'; }); });
+    var labels = { start: 'started', deliver: 'marked delivered', close: 'closed' };
+    return doAct(id, a, {}, function () { return q.company + ' ' + labels[a] + '.'; });
+  }
+
+  // ── events ──
+  function bind(root) {
+    root.querySelectorAll('[data-open]').forEach(function (el) {
+      el.onclick = function (e) { e.stopPropagation(); openSheet(el.dataset.open); };
+      el.onkeydown = function (e) { if (e.key === 'Enter') openSheet(el.dataset.open); };
+    });
+    root.querySelectorAll('[data-filter]').forEach(function (el) { el.onclick = function () { S.filter = el.dataset.filter; S.view = 'queue'; location.hash = 'queue'; render(); }; });
+    root.querySelectorAll('[data-act]').forEach(function (el) { el.onclick = function () { onAct(el); }; });
+    root.querySelectorAll('[data-toggle]').forEach(function (el) { el.onclick = function () { document.getElementById(el.dataset.toggle).classList.toggle('hidden'); }; });
+    root.querySelectorAll('[data-close]').forEach(function (el) { el.onclick = closeSheet; });
+    root.querySelectorAll('[data-close-modal]').forEach(function (el) { el.onclick = closeModal; });
+    root.querySelectorAll('[data-edit]').forEach(function (el) { el.onclick = function () { editModal(el.dataset.edit); }; });
+    root.querySelectorAll('a[data-nav]').forEach(function (el) { el.onclick = function () { closeSheet(); }; });
+    var fo = root.querySelector('#fOwner'); if (fo) fo.onchange = function () { S.owner = fo.value; render(); };
+    var fl = root.querySelector('#fLevel'); if (fl) fl.onchange = function () { S.level = fl.value; render(); };
+  }
+
+  document.getElementById('sheetOverlay').addEventListener('click', function (e) { if (e.target.id === 'sheetOverlay') closeSheet(); });
+  document.getElementById('modalBackdrop').addEventListener('click', function (e) { if (e.target.id === 'modalBackdrop') closeModal(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeModal(); closeSheet(); } });
+  document.getElementById('newBtn').onclick = newRequestModal;
+  window.addEventListener('hashchange', function () { closeSheet(); S.view = (location.hash || '#queue').slice(1); render(); });
+
+  function loadEvents(ids) {
+    return Promise.all(ids.map(function (id) { return call('api_request', id).then(function (d) { S.events = S.events || {}; S.events[id] = d.events; }); }));
+  }
+  function refresh() {
+    return call('api_board', S.viewAs).then(function (b) {
+      S.board = b;
+      var replies = b.requests.filter(function (q) { return q.status === 'reply_received'; }).map(function (q) { return q.request_id; });
+      return loadEvents(replies);
+    }).then(function () { busy(false); render(); });
+  }
+  function start() {
+    call('api_bootstrap', S.viewAs).then(function (boot) {
+      S.boot = boot;
+      if (!S.viewAs) S.viewAs = boot.user.email;
+      S.view = (location.hash || '#queue').slice(1);
+      return refresh();
+    }).catch(function (e) { document.getElementById('page').innerHTML = '<div class="notice bad"><b>Could not load.</b> ' + esc(e.message) + '</div>'; });
+  }
+  window.__frontOffice = { state: S, openSheet: openSheet, start: start };
+  start();
+})();
+</script>

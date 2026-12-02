@@ -1,0 +1,10 @@
+{
+  "name": "valor-front-office",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Valor Front Office: valuation request intake and tracker (Google Sheets + Apps Script web app)",
+  "scripts": {
+    "test": "node --test test/front_office.test.js",
+    "preview": "node test/build-preview.js"
+  }
+}

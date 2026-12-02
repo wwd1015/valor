@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..700,0..100,0..1;1,9..144,300..700,0..100,0..1&family=Hanken+Grotesk:wght@400..700&display=swap">
+  <?!= include('Ledger'); ?>
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <div class="demo-banner" id="demoBanner" role="note"><span class="eyebrow">Prototype</span><span>Placeholder rules, team and requests. Every change is written to the audit log.</span></div>
+  <header class="masthead">
+    <div class="masthead-row">
+      <a class="brand" href="#queue" data-nav="queue">
+        <div class="brand-mark">V</div>
+        <div><div class="brand-name">Valor</div><span class="eyebrow">Front Office · request intake</span></div>
+      </a>
+      <nav class="masthead-tools" id="nav">
+        <a class="masthead-link" href="#queue" data-nav="queue">Queue</a>
+        <a class="masthead-link" href="#signoff" data-nav="signoff">Sign-off<span class="count hidden" id="signoffCount"></span></a>
+        <a class="masthead-link" href="#rules" data-nav="rules">Rules</a>
+        <a class="masthead-link" href="#team" data-nav="team">Team</a>
+        <button class="btn primary small" id="newBtn" type="button">New request</button>
+        <span class="view-as" id="viewAsWrap"></span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page" id="page"><div class="empty">Loading…</div></main>
+
+  <div class="sheet-overlay" id="sheetOverlay" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet" id="sheet"></div>
+  </div>
+  <div class="modal-backdrop hidden" id="modalBackdrop"><div class="modal wide" id="modal" role="dialog" aria-modal="true"></div></div>
+  <div class="busy-overlay hidden" id="busy"><div class="busy-card"><span class="busy-dot"></span><span id="busyText">Working…</span></div></div>
+  <div id="toastHost"></div>
+
+  <?!= include('App'); ?>
+</body>
+</html>
