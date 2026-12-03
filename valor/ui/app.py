@@ -23,6 +23,7 @@ from valor.report import render as report_render
 from valor.ui.pages import case as case_page
 from valor.ui.pages import cases as cases_page
 from valor.ui.pages import engine as engine_page
+from valor.ui.pages import requests as requests_page
 
 FONTS = ("https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..700,0..100,0..1;"
          "1,9..144,300..700,0..100,0..1&family=Hanken+Grotesk:wght@400..700&display=swap")
@@ -42,6 +43,7 @@ def _masthead():
                   html.Div([html.Div(cfg["title"], className="brand-name"), html.Div(cfg["subtitle"], className="eyebrow")])],
                  href="/", className="brand"),
         html.Div([
+            dcc.Link("Requests", href="/requests", className="masthead-link"),
             dcc.Link("Cases", href="/", className="masthead-link"),
             dcc.Link("New case", href="/new", className="masthead-link"),
             dcc.Link("Engine", href="/engine", className="masthead-link"),
@@ -120,6 +122,10 @@ def route(path, _tick, uid):
             return case_page.render(parts[1], parts[2] if len(parts) > 2 else "intake", uid)
         if parts[0] == "new":
             return cases_page.render_new(uid)
+        if parts[0] == "requests":
+            if len(parts) == 1:
+                return requests_page.render(uid)
+            return requests_page.render_new(uid) if parts[1] == "new" else requests_page.render_detail(parts[1], uid)
         if parts[0] == "engine":
             return engine_page.render(uid, LAST_PARITY.get("rows"))
         return cases_page.render(uid)
@@ -154,6 +160,41 @@ def new_create(n, deal_id, wid, uid):
         return no_update, toast("Choose a deal first.", "error")
     cid = service.create_case(deal_id, wid, uid)
     return f"/case/{cid}/scope", toast(f"Case {cid} created.")
+
+
+# ── new request ──────────────────────────────────────────────────────
+
+@app.callback(Output({"type": "field", "name": "rq-company"}, "value"), Output({"type": "field", "name": "rq-size"}, "value"),
+              Output({"type": "field", "name": "rq-rating"}, "value"), Input({"type": "field", "name": "rq-deal"}, "value"),
+              prevent_initial_call=True)
+def rq_prefill(deal_id):
+    if not deal_id:
+        return no_update, no_update, no_update
+    return requests_page.deal_prefill(deal_id)
+
+
+@app.callback(Output("rq-preview", "children"), Input({"type": "field", "name": "rq-size"}, "value"),
+              Input({"type": "field", "name": "rq-rating"}, "value"), prevent_initial_call=True)
+def rq_preview(size, rating):
+    return requests_page.scope_preview(size, rating)
+
+
+@app.callback(Output("url", "pathname", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input("rq-create", "n_clicks"),
+              State({"type": "field", "name": ALL}, "value"), State({"type": "field", "name": ALL}, "id"), State("user", "value"),
+              prevent_initial_call=True)
+def rq_create(n, values, ids, uid):
+    if not n:
+        return no_update, no_update
+    f = {i["name"]: v for i, v in zip(ids, values)}
+    data = {"company": f.get("rq-company"), "deal_id": f.get("rq-deal"), "requester_name": f.get("rq-requester"),
+            "requester_email": f.get("rq-email"), "deal_size_musd": f.get("rq-size"), "risk_rating": f.get("rq-rating"),
+            "due_date": f.get("rq-due"), "email_link": f.get("rq-link"), "notes": f.get("rq-notes")}
+    try:
+        rid = service.create_request(data, uid)
+    except (service.ReviewError, KeyError) as e:
+        return no_update, toast(str(e).strip("'"), "error")
+    return f"/requests/{rid}", toast(f"Request {rid} created. It waits for sign-off.")
 
 
 # ── action dispatcher (all simple buttons) ───────────────────────────
@@ -236,6 +277,36 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             transfer_mod.decide(int(tid), fld, decision, uid, value=None if val in (None, "") else float(val),
                                 note=fields.get(f"tp-note:{fld}") or "")
             msg = {"accept": "Proposal accepted.", "edit": "Value entered.", "reject": "Proposal rejected."}[decision]
+        elif name == "rq-merge":
+            r = service.merge_tracker_conflicts(uid)
+            bits = [f"{len(r['added'])} added", f"{len(r['renumbered'])} renumbered", f"{len(r['updated'])} updated from the copy",
+                    f"{len(r['kept'])} kept as they were"]
+            ren = "; ".join(f"{a} is now {b}" for a, b in r["renumbered"].items())
+            msg = f"Merged {len(r['copies'])} copy: " + ", ".join(bits) + "." + (f" {ren}." if ren else "")
+        elif name == "rq-sync":
+            done = service.sync_requests(uid)
+            msg = f"{len(done)} request(s) marked delivered." if done else "Nothing to sync: no linked case is newly approved."
+        elif name.startswith(("rq-approve:", "rq-ask:", "rq-reject:")):
+            decision, rid = name[3:].split(":", 1)
+            lvl = fields.get("rq-level")
+            out = service.sign_off(rid, uid, decision, fields.get("rq-reason") or "", level=lvl, owner=fields.get("rq-owner"))
+            msg = {"approve": f"Signed off at level {out.get('level')}; assigned to {user(out.get('owner') or uid)['name']}.",
+                   "ask": "Marked as waiting for the requester. Draft the email from the request.",
+                   "reject": "Request rejected."}[decision]
+        elif name.startswith("rq-reply:"):
+            service.record_reply(name.split(":", 1)[1], uid, fields.get("rq-reply") or "")
+            msg = "Reply recorded. The request is back for sign-off."
+        elif name.startswith("rq-start:"):
+            cid = service.start_case(name.split(":", 1)[1], uid, deal_id=fields.get("rq-start-deal"), workflow=fields.get("rq-start-wf"))
+            msg = f"Case {cid} created and linked. The request is in valuation."
+        elif name.startswith("rq-linkcase:"):
+            if not fields.get("rq-link-case"):
+                raise service.ReviewError("Choose a case to link.")
+            cid = service.start_case(name.split(":", 1)[1], uid, case_id=fields.get("rq-link-case"))
+            msg = f"Case {cid} linked. The request is in valuation."
+        elif name.startswith("rq-close:"):
+            service.close_request(name.split(":", 1)[1], uid, fields.get("rq-close-note") or "")
+            msg = "Request closed."
         elif name.startswith("ver-final:"):
             vid = int(name.split(":")[1])
             v = versions_mod.mark_final(vid, uid, fields.get(f"ver-why:{vid}") or "")

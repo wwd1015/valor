@@ -11,10 +11,11 @@ SQLite). All data is mock; treat the bank as generic and never add real institut
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                                   # 36 tests; must stay green
+.venv/bin/python -m pytest -q                                   # 44 tests; must stay green
 .venv/bin/python -m valor                                       # app on :8050 (VALOR_PORT to change)
 VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude calls
 .venv/bin/python scripts/seed_demo_cases.py                     # demo cases into var/valor.db
+.venv/bin/python scripts/seed_demo_requests.py                  # demo requests into the tracker workbook
 .venv/bin/python scripts/seed_mock_data.py                      # regenerate data/mock/*.csv
 .venv/bin/python scripts/build_mock_workbook.py                 # regenerate the workbook + mapping
 .venv/bin/python -m valor.excel status                          # engine vs workbook parity
@@ -24,8 +25,10 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
   (Cmd+Shift+R): an open tab keeps the old JavaScript.
 - To try changes without touching the user's cases, copy `var/valor.db` to a scratch path and run with
   `VALOR_DB=<copy> VALOR_PORT=<other port>`. Never edit, delete or reseed `var/valor.db` without asking; it
-  holds the user's working cases.
-- Tests run with `VALOR_AGENT_MODE=mock` and a temp DB (`tests/conftest.py`); they never call Claude.
+  holds the user's working cases. The same goes for the tracker workbook (`tracker.path`, or `VALOR_TRACKER`):
+  point `VALOR_TRACKER` at a scratch `.xlsx` when trying changes.
+- Tests run with `VALOR_AGENT_MODE=mock`, a temp DB and a temp tracker workbook (`tests/conftest.py`); they never
+  call Claude.
 
 ## Invariants (do not break)
 
@@ -51,6 +54,11 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
    its cited document and place. A section with no kept point says "Not found"; never fill it.
 10. **The transfer never guesses a layout.** An underwriter template version without a map in
    `config/underwriter/` is refused, and nothing is written while a proposal is open or a check blocks.
+11. **The tracker workbook has one writer.** Valor writes only the Requests and Audit log tabs, only through
+   `tracker.edit()` (lock file, refused while Excel has the file open, atomic replace), and only from
+   `valor/service.py`. People own the Mapping, Reviewers and Stages tabs; never write them. A request's owner is
+   the analyst of its case. While Drive has left a conflicting copy, saves are refused until
+   `service.merge_tracker_conflicts` merges it; never delete a copy without merging.
 
 ## Where things go
 
@@ -70,6 +78,9 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 | Workbook versions, change view, final | `valor/versions.py` (reads by `workbook/mapping.yaml`) |
 | Deal profile sections, document reading | `valor/profile.py`; prompt `prompts/deal_profile.md` |
 | Documents and Workbook steps | `valor/ui/pages/option2.py` |
+| Request tracker: tabs, columns, scope grid, assignment, timing | `valor/tracker.py`; settings under `tracker` in `config/settings.yaml` |
+| Request state changes (intake, sign-off, case link, delivered) | `valor/service.py` (requests section) |
+| Requests pages | `valor/ui/pages/requests.py`; intake callbacks and `rq-*` actions in `valor/ui/app.py` |
 | Mock underwriter files and loan documents | `scripts/build_mock_underwriter.py` -> `data/mock/underwriter/`, `data/mock/loan_docs/` |
 
 ## UI conventions

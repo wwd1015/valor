@@ -44,6 +44,31 @@ review:
   min_rationale_chars: 10
   allow_self_approval: false                 # maker-checker: the submitter cannot approve
 
+tracker:
+  # PLACEHOLDER: the request tracker workbook (.xlsx) in the team's Google Drive folder, synced to this computer by
+  # Google Drive for desktop, e.g. "~/Library/CloudStorage/GoogleDrive-<you>/Shared drives/<team>/valuation_requests.xlsx".
+  # Relative paths are under the repo. VALOR_TRACKER overrides it. Valor creates the file with placeholder tabs.
+  path: var/tracker/valuation_requests.xlsx
+  id_prefix: VR
+  watch_days: 2              # slack at or under this many business days is flagged Watch
+  observed_min_sample: 8     # a stage switches to observed medians once this many requests have finished it
+  lock_timeout_s: 10         # wait this long for another save to finish
+  lock_stale_s: 120          # a lock file older than this is treated as left over and removed
+  clarification_subject: "Valuation request {request_id}: please confirm details"
+  clarification_body: |-
+    Hi {requester_name},
+
+    Thanks for the valuation request for {company}. Before we take it on, please confirm the details below, or reply with any changes:
+
+    - Deal size: {deal_size}
+    - Risk rating: {risk_rating}
+    - Requested date: {due_date}
+
+    {reason}
+
+    Thanks,
+    Valuation team
+
 google:
   # Apps Script web app (apps_script/Code.gs) for Google Docs export and Gmail drafts.
   # Leave empty to use the local .docx/.html fallback and the Gmail compose link.

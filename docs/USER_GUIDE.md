@@ -42,6 +42,16 @@ This creates three cases:
 | VAL-2026-0002 | Harbor Point Logistics | Performing | Submitted, waiting for a reviewer |
 | VAL-2026-0003 | Bluepeak Software | Performing | Draft |
 
+Then, for demo requests in the tracker workbook (`var/tracker/valuation_requests.xlsx` unless you set
+`tracker.path`):
+
+```bash
+.venv/bin/python scripts/seed_demo_requests.py
+```
+
+This adds seven requests in different states: two linked to the demo cases above, one assigned, two waiting for
+sign-off, one waiting for the requester and one rejected.
+
 ### Start the app
 
 ```bash
@@ -55,21 +65,23 @@ To stop it, press `Ctrl+C` in the terminal.
 ### Check it works
 
 ```bash
-.venv/bin/python -m pytest -q                   # expect "28 passed"
+.venv/bin/python -m pytest -q                   # expect "44 passed"
 ```
 
 ---
 
 ## 2. Find your way around
 
-- **Top bar:** Cases (home), New case, Engine, the agent mode (`agent: claude` or `agent: mock`), and
+- **Top bar:** Requests, Cases (home), New case, Engine, the agent mode (`agent: claude` or `agent: mock`), and
   **Acting as**. Acting as stands in for single sign-on: pick who you are. Analysts (Avery Chen, Jordan Okafor)
   prepare reviews; reviewers (Morgan Reyes, Sam Patel) check and approve them.
+- **Requests:** the queue of valuation requests from the tracker workbook, most urgent first, with a timing flag
+  for each. Use the chips to filter by Needs sign-off, With requester, In progress or Done.
 - **Home:** one card per case, showing value, variance to the first line, status and opinion. Use the chips to
   filter by Needs action, In review or Approved. **Click a card** to see its details and jump into the case.
 - **Inside a case:** the header shows the borrower, status, the traffic light and the opinion, with exposure,
   the first line's value, the second line's value and (for troubled deals) the reserve. The menu on the left lists
-  the eight steps: ✓ means done, an amber number means something to do there.
+  the nine steps: ✓ means done, an amber number means something to do there.
 - **Throughout:**
   - Hover or tab to an **ⓘ** to see sources and explanations.
   - **Click any card marked ↗** to open its detail; press Esc to close.
@@ -90,16 +102,49 @@ To stop it, press `Ctrl+C` in the terminal.
 | Specific reserve | Troubled deals: bank exposure − present value of the expected recovery (discounted at the loan's rate). |
 | Traffic light | Variance of your value to the first line's: green within 5%, amber 5–15%, red above 15%. |
 | Opinion | Concur, Concur with exceptions (with conditions), or Do not concur. |
+| Request level | 1, 2 or 3, from the scope grid (deal size band x risk rating band). Higher levels go to more senior reviewers and are expected to take longer. |
+| Timing flag | Late (past the requested date), At risk (projected finish after it), Watch (two business days or less to spare), On track. |
 
 Policy limits and defaults are placeholders in `config/settings.yaml`.
 
 ---
 
-## 4. Walkthrough: analyst
+## 4. Walkthrough: a request
+
+Requests arrive by email. Someone on the team reads each one and enters it in Valor.
+
+1. **Enter it.** **Requests → New request**. If the deal is in the pipeline, choose it: the company, size and
+   rating fill in. Add the requester, the requested date, a link to the email thread and any notes. **Proposed
+   scope** shows what the grid says. **Create request**.
+2. **Sign it off** (act as **Morgan Reyes**, the team lead). Open the request.
+   - **Approve and assign**: pick the level (the grid's proposal is preselected) and, if you want, the owner.
+     Leave the owner blank to assign by level and current load. A level different from the grid needs a reason.
+   - **Ask the requester**: give the question. The request waits for the requester; **Draft the email in Gmail**
+     opens a compose window. When they reply, note what they said and **Record reply**. It comes back for sign-off.
+   - **Reject**: give the reason.
+3. **Start the case** (the owner, or a lead). On an assigned request, check the deal and workflow, then
+   **Create case**, or link an existing case. The owner becomes the case's analyst. The case header shows
+   "Request VR-…", which links back.
+4. **Deliver.** Run the review as in section 5. When a reviewer approves the case, the request moves to Delivered.
+   If the tracker was open in Excel at that moment, press **Sync with cases** on the queue. The owner or a lead
+   then closes the request.
+
+**The tracker file.** The queue shows the workbook's name; the ⓘ shows its full path. Open it in Excel to read it,
+or to change the Mapping, Reviewers or Stages tabs. Close it when you are done: Valor will not save while Excel has
+it open, and says so.
+
+**If Drive makes a conflicting copy.** When two people save within seconds of each other, Google Drive may keep
+both files and rename one, for example `valuation_requests (1).xlsx`. The Requests page then shows a notice and
+saving pauses. Press **Merge it**. Requests from both files are kept; if both people entered a new request under the
+same id, one gets a new id, and the message says which. The copy is moved to `merged_copies/` in the same folder.
+
+---
+
+## 5. Walkthrough: analyst
 
 Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (draft).
 
-1. **New case.** Choose the valuation request. The workflow is suggested from the deal's risk status
+1. **New case.** Usually a case starts from an assigned request (section 4). To start one directly, choose the valuation request. The workflow is suggested from the deal's risk status
    (Performing or Troubled). Then **Create case**.
 2. **Scope.**
    - Press **Pull data**. Valor loads the deal, financials, projections, claims and market data.
@@ -156,7 +201,7 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
 
 ---
 
-## 5. Walkthrough: reviewer
+## 6. Walkthrough: reviewer
 
 Act as **Morgan Reyes · reviewer** and open Harbor Point Logistics (In review).
 
@@ -183,7 +228,7 @@ Then re-run the valuation, re-save the opinion and resubmit.
 
 ---
 
-## 6. Troubled deals
+## 7. Troubled deals
 
 Open Ironvale Manufacturing. The flow is the same, but the methods are liquidation analysis and distressed
 going concern, and both run through a **recovery waterfall** by creditor class.
@@ -192,7 +237,7 @@ going concern, and both run through a **recovery waterfall** by creditor class.
 
 ---
 
-## 7. The audit trail
+## 8. The audit trail
 
 Every case has an **Audit trail** (bottom of the step menu). It records every data pull, input change (old and
 new values, source value, who, when, why), valuation run, agent call, recommendation and decision, challenge,
@@ -203,7 +248,7 @@ opinion, submission, approval and report.
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -215,17 +260,23 @@ opinion, submission, approval and report.
 | Can't submit | The Approval checklist names what's missing. |
 | Can't approve | Switch **Acting as** to a reviewer who didn't submit the case. |
 | Start over with fresh demo data | Stop the app, move `var/valor.db` somewhere safe, then run `scripts/seed_demo_cases.py`. |
-| Experiment without touching your cases | `cp var/valor.db /tmp/play.db` then `VALOR_DB=/tmp/play.db VALOR_PORT=8071 .venv/bin/python -m valor` |
+| "The tracker is open in Excel" | Close the workbook in Excel (on every laptop that has it open), then try again. |
+| "Someone else is saving the tracker" | Wait a few seconds and try again. A lock file left behind by a crash clears itself after two minutes. |
+| "Google Drive left a conflicting copy of the tracker" | Press **Merge it** on the Requests page. |
+| A request stays In valuation after its case was approved | Press **Sync with cases** on the Requests page. |
+| Experiment without touching your cases | `cp var/valor.db /tmp/play.db` then `VALOR_DB=/tmp/play.db VALOR_PORT=8071 .venv/bin/python -m valor`. Add `VALOR_TRACKER=/tmp/play.xlsx` to leave the tracker alone too. |
 
 ---
 
-## 9. Going beyond the mock
+## 10. Going beyond the mock
 
 Valor is built so that real components drop in without code changes elsewhere:
 - **Data:** the Snowflake data tool and table names.
 - **Market data:** Bloomberg-fed tables.
 - **The master Excel workbook:** translated to Python and verified method by method.
 - **Credit policy limits, memo templates, Google Docs export and users/roles.**
+- **The request tracker:** set `tracker.path` to the workbook in the team's synced Google Drive folder, and replace
+  the placeholder Mapping, Reviewers and Stages tabs in Excel.
 
 The step-by-step table is in the [README](../README.md#swapping-in-real-data-models-and-templates), and
 `templates/reports/README.md` explains memo templates.

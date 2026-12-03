@@ -116,7 +116,7 @@ def pull_data(case_id: str, actor: str) -> dict:
         for name, df in ctx.tables().items():
             c.execute("INSERT OR REPLACE INTO pulled_tables (case_id, name, data) VALUES (?,?,?)",
                       (case_id, name, df.to_json(orient="records")))
-        extras = {"first_line": {k: v for k, v in ctx.first_line.items()}}
+        extras = {**case["extras"], "first_line": {k: v for k, v in ctx.first_line.items()}}
         c.execute("UPDATE cases SET data_pulled_at = ?, data_source = ?, claims = ?, extras = ?, updated_at = ? WHERE id = ?",
                   (store.now(), src.label, json.dumps(claims), json.dumps(extras, default=str), store.now(), case_id))
     store.audit(case_id, actor, "data_pulled", details={
@@ -548,3 +548,271 @@ def approve(case_id: str, actor: str, comment: str) -> None:
     store.audit(case_id, actor, "approved", rationale=comment or None,
                 details={"run_id": run["id"] if run else None, "inputs_hash": run["inputs_hash"] if run else None})
     store.audit(case_id, actor, "locked", details={"reason": "approved"})
+    if case["extras"].get("request_id"):
+        try:
+            sync_requests(actor)
+        except ReviewError as e:                  # the tracker may be open in Excel; the queue offers a sync later
+            store.audit(case_id, actor, "request_sync_pending", rationale=str(e),
+                        details={"request_id": case["extras"]["request_id"]})
+
+
+# ── valuation requests (tracker workbook) ───────────────────────────
+# The request tracker is an Excel workbook in a synced Drive folder (valor/tracker.py). Each change is written to
+# its Audit log tab and to the hash-chained audit log here, keyed by the request id.
+
+REQUEST_REQUIRED = {"company": "Company", "requester_name": "Requester", "deal_size_musd": "Deal size",
+                    "risk_rating": "Risk rating", "due_date": "Requested date"}
+
+
+def _rerr(e: Exception) -> ReviewError:
+    return ReviewError(str(e))
+
+
+def requests_view() -> dict:
+    """Every request with priority, risk and projected finish computed for today, plus the setup tabs."""
+    from valor import tracker
+    book = tracker.refresh(tracker.load())
+    return book
+
+
+def get_request(request_id: str) -> dict:
+    from valor import tracker
+    book = requests_view()
+    try:
+        q = tracker.find(book, request_id)
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    return {"request": q, "history": [e for e in book["audit"] if e.get("request_id") == request_id], "book": book}
+
+
+def preview_scope(size_musd, rating) -> dict:
+    from valor import tracker
+    return tracker.classify(size_musd, rating, tracker.load()["mapping"], tracker.today())
+
+
+def create_request(data: dict, actor: str) -> str:
+    from valor import tracker
+    missing = [label for k, label in REQUEST_REQUIRED.items() if data.get(k) in (None, "")]
+    if missing:
+        raise ReviewError("Missing: " + ", ".join(missing) + ".")
+    try:
+        size, rating = float(data["deal_size_musd"]), float(data["risk_rating"])
+    except (TypeError, ValueError):
+        raise ReviewError("Deal size and risk rating must be numbers.") from None
+    if data.get("deal_id"):
+        get_source().deal(data["deal_id"])                      # must exist in the pipeline
+    try:
+        with tracker.edit() as book:
+            rid = tracker.new_id(book["requests"])
+            c = tracker.classify(size, rating, book["mapping"], tracker.today())
+            ts = tracker.stamp()
+            q = {"request_id": rid, "received_date": data.get("received_date") or tracker.today(),
+                 "company": data["company"].strip(), "deal_id": data.get("deal_id") or "",
+                 "requester_name": data["requester_name"].strip(), "requester_email": (data.get("requester_email") or "").strip(),
+                 "deal_size_musd": size, "risk_rating": rating, "due_date": str(data["due_date"])[:10],
+                 "email_link": (data.get("email_link") or "").strip(), "notes": (data.get("notes") or "").strip(),
+                 "proposed_in_scope": ("TRUE" if c["in_scope"] else "FALSE") if c["ok"] else "",
+                 "proposed_level": c.get("level") or "", "rule_id": c.get("rule_id", ""), "rule_version": c.get("rule_version", ""),
+                 "status": "pending_signoff", "status_since": tracker.today(), "created_by": actor, "updated_at": ts}
+            book["requests"].append(q)
+            tracker.log(book, rid, actor, "created", reason=c.get("reason", ""))
+            tracker.log(book, rid, actor, "status_change", "status", "", "pending_signoff")
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    store.audit(rid, actor, "request_created", details={"company": q["company"], "deal_id": q["deal_id"] or None,
+                                                       "proposed_in_scope": q["proposed_in_scope"],
+                                                       "proposed_level": q["proposed_level"], "rule_id": q["rule_id"]})
+    return rid
+
+
+def _set_status(book: dict, q: dict, to: str, actor: str, reason: str = "") -> None:
+    from valor import tracker
+    frm = q["status"]
+    q.update(status=to, status_since=tracker.today(), updated_at=tracker.stamp())
+    tracker.log(book, q["request_id"], actor, "status_change", "status", frm, to, reason)
+    store.audit(q["request_id"], actor, "request_status", field="status", old=frm, new=to, rationale=reason or None)
+
+
+def sign_off(request_id: str, actor: str, decision: str, reason: str = "", level=None, owner: str | None = None) -> dict:
+    """Team lead decision on a request awaiting sign-off: approve (in scope, at a level, with an owner), ask the
+    requester to clarify, or reject. Overriding the proposed level, or rejecting, needs a reason."""
+    from valor import tracker
+    min_chars = settings()["review"]["min_rationale_chars"]
+    try:
+        with tracker.edit() as book:
+            if not tracker.is_lead(actor, book["reviewers"]):
+                raise ReviewError("Only a team lead (Reviewers tab) can sign off a request.")
+            q = tracker.find(book, request_id)
+            to = tracker.next_status(q["status"], decision)
+            if not to:
+                raise ReviewError(f"A request that is {tracker.status_of(q['status'])['label'].lower()} cannot be {decision}d.")
+            reason = (reason or "").strip()
+            if decision in ("reject", "ask") and len(reason) < min_chars:
+                raise ReviewError("Add a reason." if decision == "reject" else "Say what the requester needs to confirm.")
+            out = {"status": to}
+            if decision == "approve":
+                lvl = int(level or q.get("proposed_level") or 0)
+                if lvl not in (1, 2, 3):
+                    raise ReviewError("Choose a level (1, 2 or 3).")
+                proposed = tracker._num(q.get("proposed_level"))
+                if (not tracker.truthy(q.get("proposed_in_scope")) or proposed != lvl) and len(reason) < min_chars:
+                    raise ReviewError("This differs from the grid's proposal. Add a reason.")
+                pick = next((r for r in book["reviewers"] if r["user_id"] == owner), None) if owner else \
+                    tracker.pick_owner(lvl, book["reviewers"], book["requests"])
+                if not pick:
+                    raise ReviewError(f"No active reviewer takes level {lvl} work. Update the Reviewers tab.")
+                for f, v in (("in_scope", "TRUE"), ("level", lvl), ("owner", pick["user_id"])):
+                    if str(q.get(f, "")) != str(v):
+                        tracker.log(book, request_id, actor, "field_change", f, q.get(f, ""), v, reason)
+                    q[f] = v
+                q.update(signed_off_by=actor, signed_off_at=tracker.stamp(), decision_reason=reason)
+                out.update(level=lvl, owner=pick["user_id"])
+            elif decision == "reject":
+                q.update(in_scope="FALSE", signed_off_by=actor, signed_off_at=tracker.stamp(), decision_reason=reason)
+            _set_status(book, q, to, actor, reason)
+            if decision == "approve":
+                store.audit(request_id, actor, "request_signed_off", rationale=reason or None,
+                            details={"level": out["level"], "owner": out["owner"],
+                                     "proposed_level": q.get("proposed_level"), "rule_id": q.get("rule_id")})
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    return out
+
+
+def clarification_link(request_id: str, reason: str = "") -> str:
+    """A Gmail compose link to ask the requester to confirm details. Valor never sends email."""
+    from valor import share, tracker
+    q = get_request(request_id)["request"]
+    t = tracker.cfg()
+    vars_ = {"request_id": request_id, "requester_name": q.get("requester_name") or "there", "company": q.get("company"),
+             "deal_size": f"USD {q.get('deal_size_musd')}m", "risk_rating": q.get("risk_rating"),
+             "due_date": q.get("due_date"), "reason": reason or ""}
+    fill = lambda s: s.format(**{k: ("" if v in (None, "") else v) for k, v in vars_.items()})  # noqa: E731
+    to = [q["requester_email"]] if q.get("requester_email") else []
+    return share.gmail_compose_url(to, [], fill(t.get("clarification_subject", "")), fill(t.get("clarification_body", "")))
+
+
+def record_reply(request_id: str, actor: str, note: str) -> None:
+    """The requester answered (by email); note what they said. Sign-off then confirms or overrides."""
+    from valor import tracker
+    if len((note or "").strip()) < settings()["review"]["min_rationale_chars"]:
+        raise ReviewError("Note what the requester said.")
+    try:
+        with tracker.edit() as book:
+            q = tracker.find(book, request_id)
+            if not tracker.next_status(q["status"], "reply"):
+                raise ReviewError("This request is not waiting for the requester.")
+            q["notes"] = (str(q.get("notes") or "") + f"\n[{tracker.today()} reply] {note.strip()}").strip()
+            _set_status(book, q, "reply_received", actor, note.strip())
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+
+
+def _set_case_request(case_id: str, request_id: str | None) -> None:
+    case = get_case(case_id)
+    extras = {**case["extras"], "request_id": request_id}
+    store.execute("UPDATE cases SET extras = ? WHERE id = ?", (json.dumps(extras, default=str), case_id))
+
+
+def start_case(request_id: str, actor: str, deal_id: str | None = None, workflow: str | None = None,
+               case_id: str | None = None) -> str:
+    """Start the valuation for an assigned request: create a case for its deal, or link an existing case.
+    The request moves to In valuation and the case records the request id."""
+    from valor import tracker
+    from valor.workflow import suggest_workflow
+    try:
+        with tracker.edit() as book:
+            q = tracker.find(book, request_id)
+            if q["status"] != "assigned":
+                raise ReviewError("Only an assigned request can start a case.")
+            if actor != q.get("owner") and not tracker.is_lead(actor, book["reviewers"]):
+                raise ReviewError("Only the request owner or a team lead can start the case.")
+            if case_id:
+                case = get_case(case_id)
+                if case["extras"].get("request_id") not in (None, request_id):
+                    raise ReviewError(f"Case {case_id} is already linked to {case['extras']['request_id']}.")
+                cid, event = case_id, "request_linked"
+            else:
+                deal_id = deal_id or q.get("deal_id")
+                if not deal_id:
+                    raise ReviewError("Choose the deal from the pipeline to create the case.")
+                deal = get_source().deal(deal_id)
+                # the owner is the case's analyst (maker), even when a team lead starts it
+                cid = create_case(deal_id, workflow or suggest_workflow(deal["risk_status"]), q.get("owner") or actor)
+                event = "request_case_created"
+            if deal_id and not q.get("deal_id"):
+                q["deal_id"] = deal_id
+            q["valor_case_id"] = cid
+            tracker.log(book, request_id, actor, "case_linked", "valor_case_id", "", cid)
+            _set_status(book, q, "in_valuation", actor)
+            _set_case_request(cid, request_id)
+            store.audit(cid, actor, "request_linked", details={"request_id": request_id})
+            store.audit(request_id, actor, event, details={"case_id": cid})
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    return cid
+
+
+def sync_requests(actor: str = "system:sync") -> list[str]:
+    """Mark a request Delivered once its linked case is approved. Runs after each approval and from the queue."""
+    from valor import tracker
+    book = tracker.load()
+    due = [q for q in book["requests"] if q.get("status") == "in_valuation" and q.get("valor_case_id")
+           and store.one("SELECT 1 FROM cases WHERE id = ? AND status = 'approved'", (q["valor_case_id"],))]
+    if not due:
+        return []
+    done = []
+    try:
+        with tracker.edit() as book:
+            for q in book["requests"]:
+                if q["request_id"] in {d["request_id"] for d in due} and q["status"] == "in_valuation":
+                    _set_status(book, q, "delivered", actor, f"Case {q['valor_case_id']} approved.")
+                    done.append(q["request_id"])
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    return done
+
+
+def close_request(request_id: str, actor: str, note: str = "") -> None:
+    from valor import tracker
+    try:
+        with tracker.edit() as book:
+            q = tracker.find(book, request_id)
+            if not tracker.next_status(q["status"], "close"):
+                raise ReviewError("Only a delivered request can be closed.")
+            if actor != q.get("owner") and not tracker.is_lead(actor, book["reviewers"]):
+                raise ReviewError("Only the request owner or a team lead can close it.")
+            _set_status(book, q, "closed", actor, note)
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+
+
+def merge_tracker_conflicts(actor: str) -> dict:
+    """Merge every conflicting copy Google Drive left next to the tracker, then move the copies aside."""
+    from valor import tracker
+    copies = tracker.conflict_copies()
+    if not copies:
+        return {"copies": [], "added": [], "renumbered": {}, "updated": [], "kept": []}
+    total = {"copies": [f.name for f in copies], "added": [], "renumbered": {}, "updated": [], "kept": []}
+    try:
+        with tracker.edit(allow_conflicts=True) as book:
+            for f in copies:
+                rep = tracker.merge_books(book, tracker.read_copy(f))
+                for k in ("added", "updated", "kept"):
+                    total[k] += rep[k]
+                total["renumbered"].update(rep["renumbered"])
+                tracker.log(book, "", actor, "merged_copy", "file", f.name, "",
+                            f"added {len(rep['added'])}, renumbered {len(rep['renumbered'])}, "
+                            f"updated {len(rep['updated'])}, kept {len(rep['kept'])}")
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    for f in copies:
+        tracker.set_aside(f)
+    reqs = {q["request_id"]: q for q in tracker.load()["requests"]}
+    for old, new in total["renumbered"].items():          # a case on this laptop linked to a renumbered request
+        cid = reqs.get(new, {}).get("valor_case_id")
+        if (cid and cid != reqs.get(old, {}).get("valor_case_id") and store.one("SELECT 1 FROM cases WHERE id = ?", (cid,))
+                and get_case(cid)["extras"].get("request_id") == old):
+            _set_case_request(cid, new)
+    store.audit("tracker", actor, "tracker_conflict_merged", details=total)
+    return total

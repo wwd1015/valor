@@ -33,6 +33,8 @@ def settings() -> dict:
         s["agent"]["claude_bin"] = os.environ["VALOR_CLAUDE_BIN"]
     if os.environ.get("VALOR_DB"):
         s["storage"]["sqlite_path"] = os.environ["VALOR_DB"]
+    if os.environ.get("VALOR_TRACKER"):
+        s.setdefault("tracker", {})["path"] = os.environ["VALOR_TRACKER"]
     return s
 
 
