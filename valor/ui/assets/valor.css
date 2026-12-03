@@ -522,3 +522,11 @@ a.chip { text-decoration: none; }
 input.inp.small { padding: 5px 8px; font-size: 0.8125rem; }
 .field { margin-bottom: 10px; }
 .field > label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--ink-600); margin-bottom: 4px; }
+
+/* requests */
+.rq-table td { vertical-align: middle; }
+.rq-table .strong, .audit-item .strong { font-weight: 600; }
+.choice-inline label { margin-right: 18px; font-size: 0.875rem; cursor: pointer; }
+.choice-inline input { margin-right: 6px; }
+.audit-item.rq-event { grid-template-columns: 1fr auto; }
+.audit-item.rq-event .who { white-space: nowrap; color: var(--ink-500); }

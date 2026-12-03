@@ -140,6 +140,8 @@ def _band(case, t, ctx) -> html.Div:
                       rag_chip(c.get("rag")) if c else None, verdict_chip(op["verdict"]) if op else None], className="band-badges"),
             html.H1(case["borrower_name"], className="band-name"),
             html.Div([html.Span(f"{case['id']} · {case['deal_id']} · {d.get('request_type', '')}"),
+                      dcc.Link(f"Request {case['extras']['request_id']}", href=f"/requests/{case['extras']['request_id']}")
+                      if case["extras"].get("request_id") else None,
                       html.Span(f"Due {d.get('review_due')}") if d.get("review_due") else None,
                       html.Details([html.Summary("Deal facts ▾"), facts])], className="band-sub"),
         ]),

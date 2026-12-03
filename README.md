@@ -13,6 +13,10 @@ Valor has two parts:
 - **Back Office** (this Python app): the valuation review itself.
 - **[Front Office](front_office/README.md)**: request intake and tracking (scope and level, team lead sign-off, assignment, priority, delivery risk), built as a Google Sheet with an Apps Script web app because it has to live where the requests and files are.
 
+The Back Office also has a **Requests** tab that does the Front Office's tracking inside this app: the tracker is
+an Excel workbook in a Google Drive folder synced to the laptop, and each request links to its case. See
+[Requests and the tracker workbook](#requests-and-the-tracker-workbook).
+
 The [overview deck](docs/deck/valor-overview.pdf) explains both parts for leadership and business partners.
 
 - New here? Read the **[user guide](docs/USER_GUIDE.md)**: setup, a full walkthrough, and how to swap in real data.
@@ -24,8 +28,9 @@ The [overview deck](docs/deck/valor-overview.pdf) explains both parts for leader
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python scripts/seed_demo_cases.py     # optional: three demo cases in different states
+.venv/bin/python scripts/seed_demo_requests.py  # optional: demo requests in the tracker workbook
 .venv/bin/python -m valor                       # http://127.0.0.1:8050
-.venv/bin/python -m pytest                      # 28 tests
+.venv/bin/python -m pytest                      # 42 tests
 ```
 
 Use **Acting as** (top right) to switch between analysts (makers) and reviewers (checkers).
@@ -38,6 +43,7 @@ Run with `VALOR_AGENT_MODE=mock` to use deterministic rules instead of Claude (f
 | `VALOR_PORT` | `8050` | Port for the web app |
 | `VALOR_AGENT_MODE` | from `config/settings.yaml` (`auto`) | `auto` (Claude if the CLI is on PATH, else rules), `claude`, or `mock` |
 | `VALOR_DB` | `var/valor.db` | SQLite file; point at a copy to experiment without touching your cases |
+| `VALOR_TRACKER` | `var/tracker/valuation_requests.xlsx` | Request tracker workbook; point at the copy in your synced Drive folder |
 | `VALOR_CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
 | `VALOR_DEBUG` | off | `1` runs Dash in debug mode |
 
@@ -98,6 +104,46 @@ override any assumption and see the effect on value, LTV, coverage, reserve, the
 suggested verdict; nothing is saved. If it matters, the reviewer sends the case back with those values as
 challenges. The analyst accepts each one (the value is applied as an audited adjustment) or declines it with a
 written response, then re-runs, re-confirms the opinion and resubmits.
+
+## Requests and the tracker workbook
+
+Requests come in by email to a shared mailbox. A person reads each one and enters it on the **Requests** tab.
+From there:
+
+1. **Intake.** Company, deal (optional, from the pipeline), requester, deal size, risk rating, requested date,
+   a link to the email thread and notes. Valor proposes scope and level from the grid on the Mapping tab.
+2. **Sign-off.** A team lead (Reviewers tab, role "Team lead") approves at a level, asks the requester to confirm
+   details, or rejects. Differing from the grid, asking or rejecting needs a reason. Asking gives a Gmail compose
+   link; Valor never sends email. When the requester answers, someone records the reply and it comes back for
+   sign-off.
+3. **Assignment.** On approval the request goes to an active reviewer who takes that level, with the lightest open
+   load first. The lead can pick the owner instead.
+4. **Case.** The owner (or a lead) creates the case for the deal, or links an existing one. The owner is the case's
+   analyst. The request moves to In valuation, and the case header links back to it.
+5. **Delivered.** When the linked case is approved, the request moves to Delivered. **Sync with cases** does the
+   same if the tracker was open in Excel at the time. The owner or a lead then closes it.
+
+The queue ranks open requests by requested date and flags each one Late, At risk, Watch or On track. The projected
+finish adds up the expected business days left per stage and level (Stages tab, PLACEHOLDER durations). Once
+enough requests have finished a stage, Valor uses the observed median for that stage and level instead.
+
+**The workbook.** `tracker.path` in `config/settings.yaml` (or `VALOR_TRACKER`) points at an `.xlsx` file. Put it
+in the team's Google Drive folder, synced to each laptop by Google Drive for desktop, so everyone works on the same
+file and can open it in Excel. Valor creates it on first use with five tabs:
+
+| Tab | Who writes it | What it holds |
+|---|---|---|
+| Requests | Valor | One row per request, with the computed priority, timing flag and projected finish |
+| Audit log | Valor | Every status and field change, with who, when and why |
+| Mapping | People, in Excel | The scope grid: deal-size band x rating band → in scope and level, versioned by effective date |
+| Reviewers | People, in Excel | The team, their Valor user ids, roles and the levels each takes |
+| Stages | People, in Excel | Expected business days per stage and level |
+
+Valor is the only writer of Requests and Audit log. Each save takes a lock file next to the workbook, is refused
+while the workbook is open in Excel (Excel's `~$` file is present), and replaces the file in one step. Edit the
+setup tabs in Excel when nobody is saving; Valor keeps them as they are. Two laptops saving at once through Drive
+sync can still create a conflicting copy, so keep the tracker on one shared drive and close it in Excel after
+editing. Each change is also written to Valor's hash-chained audit log under the request id.
 
 ## Excel-first flow (option 2)
 
@@ -197,6 +243,8 @@ test run; the Engine page does the same on demand.
 | Report templates | `templates/reports/` | See `templates/reports/README.md` |
 | Google Docs / Gmail draft | `apps_script/Code.gs`, `google.apps_script_url` | Deploy as a web app; the Deliver step enables its buttons |
 | Users and roles | `config/users.yaml` | Replace with SSO / entitlements; "Acting as" is a stand-in |
+| Request tracker | `tracker.path` in `config/settings.yaml` | Point at the workbook in the team's synced Google Drive folder |
+| Scope grid, team, stage durations | Mapping, Reviewers and Stages tabs of the tracker | Replace the PLACEHOLDER rows in Excel; add a new Mapping version instead of editing a row |
 
 ## Design language
 
@@ -236,7 +284,8 @@ valor/report/      findings builder and renderers (HTML, .docx, Markdown)
 valor/transfer.py  underwriter workbook -> valuation workbook (lanes, checks, writing the copy)
 valor/versions.py  workbook versions: read by cell map, change view, final
 valor/profile.py   loan documents -> deal profile with verified citations
-valor/service.py   every state change (cases, inputs, runs, recommendations, opinion, challenges, maker-checker)
+valor/tracker.py   request tracker workbook: file access (lock, Excel check), scope grid, assignment, timing
+valor/service.py   every state change (requests, cases, inputs, runs, recommendations, opinion, challenges, maker-checker)
 valor/ui/          Dash app: app.py (shell, callbacks, file routes), pages/, components.py, charts.py, assets/
 apps_script/       Google Workspace hook (placeholder)
 front_office/      Front Office: Apps Script tracker (src/), Node tests on an in-memory Sheet (test/), README

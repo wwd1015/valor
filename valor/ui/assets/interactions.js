@@ -1,6 +1,7 @@
 // Valor UI interactions. Delegated listeners on document survive Dash re-renders.
 
 // Filter chips: [data-filter-group=X] chips toggle [data-filter-target=X] [data-group] items.
+// The value "open" keeps items marked data-open="1".
 (function () {
   document.addEventListener('click', function (e) {
     const chip = e.target.closest('[data-filter]');
@@ -10,7 +11,10 @@
     const name = group.getAttribute('data-filter-group'), value = chip.getAttribute('data-filter');
     group.querySelectorAll('[data-filter]').forEach(c => c.classList.toggle('on', c === chip));
     document.querySelectorAll('[data-filter-target="' + name + '"] [data-group]').forEach(el => {
-      el.classList.toggle('hidden-by-filter', value !== 'all' && el.getAttribute('data-group') !== value);
+      const hide = value === 'all' ? false
+        : value === 'open' ? el.getAttribute('data-open') !== '1'
+        : el.getAttribute('data-group') !== value;
+      el.classList.toggle('hidden-by-filter', hide);
     });
   });
 })();
