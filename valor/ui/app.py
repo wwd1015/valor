@@ -277,6 +277,12 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             transfer_mod.decide(int(tid), fld, decision, uid, value=None if val in (None, "") else float(val),
                                 note=fields.get(f"tp-note:{fld}") or "")
             msg = {"accept": "Proposal accepted.", "edit": "Value entered.", "reject": "Proposal rejected."}[decision]
+        elif name == "rq-merge":
+            r = service.merge_tracker_conflicts(uid)
+            bits = [f"{len(r['added'])} added", f"{len(r['renumbered'])} renumbered", f"{len(r['updated'])} updated from the copy",
+                    f"{len(r['kept'])} kept as they were"]
+            ren = "; ".join(f"{a} is now {b}" for a, b in r["renumbered"].items())
+            msg = f"Merged {len(r['copies'])} copy: " + ", ".join(bits) + "." + (f" {ren}." if ren else "")
         elif name == "rq-sync":
             done = service.sync_requests(uid)
             msg = f"{len(done)} request(s) marked delivered." if done else "Nothing to sync: no linked case is newly approved."

@@ -785,3 +785,34 @@ def close_request(request_id: str, actor: str, note: str = "") -> None:
             _set_status(book, q, "closed", actor, note)
     except tracker.TrackerError as e:
         raise _rerr(e) from None
+
+
+def merge_tracker_conflicts(actor: str) -> dict:
+    """Merge every conflicting copy Google Drive left next to the tracker, then move the copies aside."""
+    from valor import tracker
+    copies = tracker.conflict_copies()
+    if not copies:
+        return {"copies": [], "added": [], "renumbered": {}, "updated": [], "kept": []}
+    total = {"copies": [f.name for f in copies], "added": [], "renumbered": {}, "updated": [], "kept": []}
+    try:
+        with tracker.edit(allow_conflicts=True) as book:
+            for f in copies:
+                rep = tracker.merge_books(book, tracker.read_copy(f))
+                for k in ("added", "updated", "kept"):
+                    total[k] += rep[k]
+                total["renumbered"].update(rep["renumbered"])
+                tracker.log(book, "", actor, "merged_copy", "file", f.name, "",
+                            f"added {len(rep['added'])}, renumbered {len(rep['renumbered'])}, "
+                            f"updated {len(rep['updated'])}, kept {len(rep['kept'])}")
+    except tracker.TrackerError as e:
+        raise _rerr(e) from None
+    for f in copies:
+        tracker.set_aside(f)
+    reqs = {q["request_id"]: q for q in tracker.load()["requests"]}
+    for old, new in total["renumbered"].items():          # a case on this laptop linked to a renumbered request
+        cid = reqs.get(new, {}).get("valor_case_id")
+        if (cid and cid != reqs.get(old, {}).get("valor_case_id") and store.one("SELECT 1 FROM cases WHERE id = ?", (cid,))
+                and get_case(cid)["extras"].get("request_id") == old):
+            _set_case_request(cid, new)
+    store.audit("tracker", actor, "tracker_conflict_merged", details=total)
+    return total

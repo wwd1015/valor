@@ -243,16 +243,96 @@ def load() -> dict[str, list[dict]]:
 
 
 @contextmanager
-def edit():
-    """Read, change and save the workbook under the lock. Computed columns are refreshed on save."""
+def edit(allow_conflicts: bool = False):
+    """Read, change and save the workbook under the lock. Computed columns are refreshed on save.
+    Refused while Excel has the file open, and while Drive has left a conflicting copy that is not merged yet."""
     p = ensure()
     if open_in_excel():
         raise TrackerError(f"The tracker is open in Excel ({p.name}). Close it there, then try again.")
+    copies = conflict_copies()
+    if copies and not allow_conflicts:
+        raise TrackerError(f"Google Drive left a conflicting copy of the tracker ({copies[0].name}). "
+                           "Merge it on the Requests page first.")
     with _lock():
         book = _read(p)
         yield book
         refresh(book)
         _write(p, book)
+
+
+# ── conflicting copies from Drive sync ───────────────────────────────
+# If two laptops save within seconds of each other, Google Drive keeps both and renames one, e.g.
+# "valuation_requests (1).xlsx". Valor finds such copies next to the tracker, blocks saves until they are merged,
+# and merges them using the Audit log tab: every change is a separate row there, so nothing is lost.
+
+MERGED_DIR = "merged_copies"
+
+
+def conflict_copies() -> list[Path]:
+    p = path()
+    if not p.parent.exists():
+        return []
+    return sorted(f for f in p.parent.glob("*.xlsx")
+                  if f != p and not f.name.startswith(("~$", ".")) and f.stem.startswith(p.stem))
+
+
+def _akey(e: dict) -> tuple:
+    return tuple(str(e.get(k, "")) for k in ("timestamp", "request_id", "actor", "event", "field", "from_value", "to_value"))
+
+
+def merge_books(main: dict, other: dict) -> dict:
+    """Fold a conflicting copy into the main book (in place). Returns what happened, for the person to check.
+
+    - A request only in the copy is added.
+    - The same id used for two different requests (both laptops created one) gets a new id in the merge.
+    - A request in both takes the row that was updated last; the other side's changes stay in the Audit log.
+    - Audit rows are the union of both, in time order.
+    """
+    rep = {"added": [], "renumbered": {}, "updated": [], "kept": []}
+    main_keys = {_akey(e) for e in main["audit"]}
+    other_audit = [dict(e) for e in other["audit"]]
+    by_id = {q["request_id"]: q for q in main["requests"]}
+    ident = lambda q: (str(q.get("company")), str(q.get("received_date")), str(q.get("created_by")))  # noqa: E731
+    for q in other["requests"]:
+        rid, m = q["request_id"], by_id.get(q["request_id"])
+        if m is None:
+            main["requests"].append(dict(q))
+            by_id[rid] = main["requests"][-1]
+            rep["added"].append(rid)
+        elif ident(m) != ident(q):
+            new = new_id(main["requests"])
+            main["requests"].append({**q, "request_id": new})
+            by_id[new] = main["requests"][-1]
+            rep["renumbered"][rid] = new
+            for e in other_audit:
+                if e.get("request_id") == rid and _akey(e) not in main_keys:
+                    e["request_id"] = new
+        elif {k: str(v) for k, v in q.items() if k in REQUEST_COLUMNS} != {k: str(v) for k, v in m.items() if k in REQUEST_COLUMNS}:
+            if str(q.get("updated_at") or "") > str(m.get("updated_at") or ""):
+                m.update({k: v for k, v in q.items() if k in REQUEST_COLUMNS})
+                rep["updated"].append(rid)
+            else:
+                rep["kept"].append(rid)
+    keys = set(main_keys)
+    for e in other_audit:
+        if _akey(e) not in keys:
+            main["audit"].append(e)
+            keys.add(_akey(e))
+    main["audit"].sort(key=lambda e: str(e.get("timestamp")))
+    return rep
+
+
+def read_copy(f: Path) -> dict:
+    return _read(f)
+
+
+def set_aside(f: Path) -> Path:
+    """Move a merged copy into merged_copies/ next to the tracker, so it is kept but no longer counted."""
+    d = f.parent / MERGED_DIR
+    d.mkdir(exist_ok=True)
+    dest = d / f"{f.stem} merged {datetime.now():%Y-%m-%d %H%M%S}{f.suffix}"
+    os.replace(f, dest)
+    return dest
 
 
 # ── rules: scope and level ───────────────────────────────────────────

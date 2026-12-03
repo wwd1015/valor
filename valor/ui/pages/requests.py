@@ -62,6 +62,21 @@ def _file_note() -> html.Div:
                      badge("Open in Excel: saves paused", "bad") if busy else None], className="chips")
 
 
+def _conflict_banner():
+    copies = tracker.conflict_copies()
+    if not copies:
+        return None
+    names = ", ".join(f.name for f in copies)
+    return html.Div([
+        html.Div([html.B("Google Drive left a conflicting copy of the tracker. "),
+                  html.Span(f"{names}. Two laptops saved at about the same time. Saving is paused until it is merged.")]),
+        html.Div([html.Button("Merge it", id=act("rq-merge"), className="btn primary small"),
+                  tip("Requests only in the copy are added; an id used twice gets a new id; where both changed a request, "
+                      "the later change wins and both stay in the Audit log. The copy moves to merged_copies/.")],
+                 className="chips", style={"marginTop": "8px"}),
+    ], className="notice accent", style={"marginBottom": "18px"})
+
+
 # ── queue ────────────────────────────────────────────────────────────
 
 def render(uid: str) -> html.Div:
@@ -72,8 +87,9 @@ def render(uid: str) -> html.Div:
         html.Div([html.Button("Sync with cases", id=act("rq-sync"), className="btn small"),
                   dcc.Link("New request", href="/requests/new", className="btn primary")], className="btn-row"),
     ], className="page-head")
+    banner = _conflict_banner()
     if not reqs:
-        return html.Div([head, _file_note(),
+        return html.Div([head, banner, _file_note(),
                          empty_state("No requests yet", dcc.Link("New request", href="/requests/new", className="btn primary"))])
     open_ = [q for q in reqs if tracker.is_open(q["status"])]
     flag = lambda f: sum(1 for q in open_ if q.get("risk_flag") in f)  # noqa: E731
@@ -114,7 +130,7 @@ def render(uid: str) -> html.Div:
     tbl = html.Div(html.Table([html.Thead(html.Tr([html.Th(c, className=k) for c, k in cols])),
                                html.Tbody(rows, **{"data-filter-target": "requests"})], className="tbl rq-table"),
                    className="tbl-wrap")
-    return html.Div([head, stat, html.Div([chips, _file_note()], className="home-bar"),
+    return html.Div([head, banner, stat, html.Div([chips, _file_note()], className="home-bar"),
                      html.Div(tbl, className="panel", style={"paddingTop": "6px"})])
 
 

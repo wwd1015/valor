@@ -102,3 +102,45 @@ def test_workbook_keeps_human_tabs_and_refuses_while_open_in_excel():
     assert wb["Stages"]["E5"].value == 20 and set(tracker.SHEETS.values()) <= set(wb.sheetnames)
     assert [c.value for c in wb["Requests"][1]][:3] == ["request_id", "received_date", "company"]
     assert not tracker._lock_path(p).exists()
+
+
+def test_drive_conflict_copy_blocks_saves_and_merges_from_the_audit_log():
+    import shutil
+    first = _req()
+    p = tracker.path()
+    copy = p.with_name(f"{p.stem} (1).xlsx")
+    shutil.copy(p, copy)
+    # the other laptop: signs off the first request and enters its own second request
+    other = tracker.read_copy(copy)
+    q = tracker.find(other, first)
+    q.update(status="assigned", level=3, owner="s.patel", updated_at="2999-01-01 00:00:00")
+    tracker.log(other, first, "m.reyes", "status_change", "status", "pending_signoff", "assigned")
+    other["requests"].append({**q, "request_id": "VR-X", "company": "Cedar Ridge Foods", "status": "pending_signoff",
+                              "owner": "", "level": "", "updated_at": "2999-01-01 00:00:00"})
+    other["requests"][-1]["request_id"] = tracker.new_id(other["requests"][:-1])
+    clash = other["requests"][-1]["request_id"]
+    tracker.log(other, clash, "j.okafor", "created")
+    tracker._write(copy, other)
+    # this laptop wrote its own second request under the same id before Drive synced
+    with pytest.raises(service.ReviewError, match="conflicting copy"):
+        _req(company="Quarry Lane Materials", deal_id="", deal_size_musd=60, risk_rating=4)
+    assert tracker.conflict_copies() == [copy]
+    r = service.merge_tracker_conflicts("m.reyes")
+    assert r["updated"] == [first] and r["added"] == [clash] and not tracker.conflict_copies()
+    assert (p.parent / tracker.MERGED_DIR).exists()
+    book = service.requests_view()
+    assert tracker.find(book, first)["status"] == "assigned"
+    assert any(e["request_id"] == first and e.get("to_value") == "assigned" for e in book["audit"])
+    rid = _req(company="Quarry Lane Materials", deal_id="", deal_size_musd=60, risk_rating=4)   # saving works again
+    assert rid not in (first, clash)
+
+
+def test_same_id_for_two_requests_is_renumbered():
+    main = {"requests": [{"request_id": "VR-2026-0002", "company": "A", "received_date": "2026-12-01", "created_by": "a.chen"}],
+            "audit": [{"timestamp": "2026-12-01 09:00:00", "request_id": "VR-2026-0002", "actor": "a.chen", "event": "created"}]}
+    other = {"requests": [{"request_id": "VR-2026-0002", "company": "B", "received_date": "2026-12-01", "created_by": "j.okafor"}],
+             "audit": [{"timestamp": "2026-12-01 09:00:01", "request_id": "VR-2026-0002", "actor": "j.okafor", "event": "created"}]}
+    r = tracker.merge_books(main, other)
+    new = r["renumbered"]["VR-2026-0002"]
+    assert new != "VR-2026-0002" and {q["company"] for q in main["requests"]} == {"A", "B"}
+    assert [e["request_id"] for e in main["audit"]] == ["VR-2026-0002", new]

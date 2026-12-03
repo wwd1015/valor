@@ -11,7 +11,7 @@ SQLite). All data is mock; treat the bank as generic and never add real institut
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                                   # 42 tests; must stay green
+.venv/bin/python -m pytest -q                                   # 44 tests; must stay green
 .venv/bin/python -m valor                                       # app on :8050 (VALOR_PORT to change)
 VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude calls
 .venv/bin/python scripts/seed_demo_cases.py                     # demo cases into var/valor.db
@@ -57,7 +57,8 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 11. **The tracker workbook has one writer.** Valor writes only the Requests and Audit log tabs, only through
    `tracker.edit()` (lock file, refused while Excel has the file open, atomic replace), and only from
    `valor/service.py`. People own the Mapping, Reviewers and Stages tabs; never write them. A request's owner is
-   the analyst of its case.
+   the analyst of its case. While Drive has left a conflicting copy, saves are refused until
+   `service.merge_tracker_conflicts` merges it; never delete a copy without merging.
 
 ## Where things go
 

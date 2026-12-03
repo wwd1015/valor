@@ -30,7 +30,7 @@ python3 -m venv .venv
 .venv/bin/python scripts/seed_demo_cases.py     # optional: three demo cases in different states
 .venv/bin/python scripts/seed_demo_requests.py  # optional: demo requests in the tracker workbook
 .venv/bin/python -m valor                       # http://127.0.0.1:8050
-.venv/bin/python -m pytest                      # 42 tests
+.venv/bin/python -m pytest                      # 44 tests
 ```
 
 Use **Acting as** (top right) to switch between analysts (makers) and reviewers (checkers).
@@ -141,9 +141,17 @@ file and can open it in Excel. Valor creates it on first use with five tabs:
 
 Valor is the only writer of Requests and Audit log. Each save takes a lock file next to the workbook, is refused
 while the workbook is open in Excel (Excel's `~$` file is present), and replaces the file in one step. Edit the
-setup tabs in Excel when nobody is saving; Valor keeps them as they are. Two laptops saving at once through Drive
-sync can still create a conflicting copy, so keep the tracker on one shared drive and close it in Excel after
-editing. Each change is also written to Valor's hash-chained audit log under the request id.
+setup tabs in Excel when nobody is saving; Valor keeps them as they are. Each change is also written to Valor's
+hash-chained audit log under the request id.
+
+**Conflicting copies.** The lock file syncs through Drive too, so two laptops saving within a few seconds of each
+other can still both save. Drive then keeps both files and renames one (for example
+`valuation_requests (1).xlsx`). Valor looks for such copies next to the tracker. While one exists, saving is paused
+and the Requests page shows **Merge it**. The merge adds requests that are only in the copy, gives a new id to an
+id used for two different requests, takes the later change where both laptops changed the same request, and keeps
+every row of both Audit log tabs. The copy then moves to `merged_copies/`, and the merge is logged.
+
+Each laptop keeps its own cases in its own `var/valor.db`. A request's case link points at the owner's laptop.
 
 ## Excel-first flow (option 2)
 

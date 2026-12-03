@@ -65,7 +65,7 @@ To stop it, press `Ctrl+C` in the terminal.
 ### Check it works
 
 ```bash
-.venv/bin/python -m pytest -q                   # expect "42 passed"
+.venv/bin/python -m pytest -q                   # expect "44 passed"
 ```
 
 ---
@@ -132,6 +132,11 @@ Requests arrive by email. Someone on the team reads each one and enters it in Va
 **The tracker file.** The queue shows the workbook's name; the ⓘ shows its full path. Open it in Excel to read it,
 or to change the Mapping, Reviewers or Stages tabs. Close it when you are done: Valor will not save while Excel has
 it open, and says so.
+
+**If Drive makes a conflicting copy.** When two people save within seconds of each other, Google Drive may keep
+both files and rename one, for example `valuation_requests (1).xlsx`. The Requests page then shows a notice and
+saving pauses. Press **Merge it**. Requests from both files are kept; if both people entered a new request under the
+same id, one gets a new id, and the message says which. The copy is moved to `merged_copies/` in the same folder.
 
 ---
 
@@ -257,6 +262,7 @@ opinion, submission, approval and report.
 | Start over with fresh demo data | Stop the app, move `var/valor.db` somewhere safe, then run `scripts/seed_demo_cases.py`. |
 | "The tracker is open in Excel" | Close the workbook in Excel (on every laptop that has it open), then try again. |
 | "Someone else is saving the tracker" | Wait a few seconds and try again. A lock file left behind by a crash clears itself after two minutes. |
+| "Google Drive left a conflicting copy of the tracker" | Press **Merge it** on the Requests page. |
 | A request stays In valuation after its case was approved | Press **Sync with cases** on the Requests page. |
 | Experiment without touching your cases | `cp var/valor.db /tmp/play.db` then `VALOR_DB=/tmp/play.db VALOR_PORT=8071 .venv/bin/python -m valor`. Add `VALOR_TRACKER=/tmp/play.xlsx` to leave the tracker alone too. |
 
