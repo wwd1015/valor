@@ -11,7 +11,7 @@ SQLite). All data is mock; treat the bank as generic and never add real institut
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                                   # 48 tests; must stay green
+.venv/bin/python -m pytest -q                                   # 51 tests; must stay green
 .venv/bin/python -m valor                                       # app on :8050 (VALOR_PORT to change)
 VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude calls
 .venv/bin/python scripts/seed_demo_cases.py                     # demo cases into var/valor.db
@@ -37,7 +37,9 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
    workbook by its cell map (`valor/transfer.py`, `valor/versions.py`). Claude may propose *input* values or
    choose which cell holds a figure (the value is then read from that cell, and a person confirms), and it
    writes prose. Never let model output become a valuation figure. Model prose goes through
-   `valor/agent/numguard.py`. In the Excel-first flow the officer's final workbook holds the official figures.
+   `valor/agent/numguard.py`. In the Excel-first flow the officer's final workbook holds the official figures. The
+   Model step (option 1) recalculates the workbook's own formulas (`valor/model.py`); its edits are input
+   adjustments, and the engine run stays the official valuation.
 2. **Every state change goes through `valor/service.py`** and writes the audit log (`store.audit`). The UI never
    writes to the database directly.
 3. **The audit log is append-only and hash-chained per case** (`valor/store.py`). Don't add UPDATE/DELETE paths or
@@ -85,6 +87,7 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 | Workbook versions, change view, final | `valor/versions.py` (reads by `workbook/mapping.yaml`) |
 | Deal profile sections, document reading | `valor/profile.py`; prompt `prompts/deal_profile.md` |
 | Documents and Workbook steps | `valor/ui/pages/option2.py` |
+| Model step (option 1): tabs, recalculation, workbook vs engine | `valor/model.py`; page `valor/ui/pages/option1.py` |
 | Shared case folder: save, load, versions, case ids | `valor/casefiles.py`; `storage.cases_dir` in `config/settings.yaml` |
 | Request tracker: tabs, columns, scope grid, assignment, timing | `valor/tracker.py`; settings under `tracker` in `config/settings.yaml` |
 | Request state changes (intake, sign-off, case link, delivered) | `valor/service.py` (requests section) |

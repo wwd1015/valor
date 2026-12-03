@@ -530,3 +530,20 @@ input.inp.small { padding: 5px 8px; font-size: 0.8125rem; }
 .choice-inline input { margin-right: 6px; }
 .audit-item.rq-event { grid-template-columns: 1fr auto; }
 .audit-item.rq-event .who { white-space: nowrap; color: var(--ink-500); }
+
+/* option 1: the model grids */
+.mx-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--ink-200); border-radius: var(--radius); }
+.mx { border-collapse: collapse; font-size: 0.8125rem; font-variant-numeric: tabular-nums; width: max-content; min-width: 100%; }
+.mx th { position: sticky; top: 0; background: var(--ink-50, #f6f7f9); color: var(--ink-500); font-weight: 600; font-size: 0.6875rem;
+  padding: 4px 10px; border-bottom: 1px solid var(--ink-200); text-align: center; z-index: 1; }
+.mx td { padding: 4px 10px; border-bottom: 1px solid var(--ink-100); border-right: 1px solid var(--ink-100); white-space: nowrap; height: 26px; }
+.mx td.mx-rn, .mx th.mx-rn { color: var(--ink-400); text-align: right; background: var(--ink-50, #f6f7f9); width: 32px; }
+.mx td.mx-num { text-align: right; }
+.mx td.mx-text { color: var(--ink-700); }
+.mx td.mx-formula { color: var(--ink-900); cursor: help; }
+.mx td.mx-out { font-weight: 600; box-shadow: inset 0 -2px 0 var(--primary-600); }
+.mx td.mx-input { background: color-mix(in oklch, var(--primary-600) 5%, var(--white)); }
+.mx td.mx-input.changed { background: color-mix(in oklch, var(--brass-500) 16%, var(--white)); }
+.mx-in-btn { all: unset; cursor: pointer; display: block; width: 100%; text-align: right; color: var(--primary-700); font-weight: 600; }
+.mx-in-btn:hover, .mx-in-btn:focus-visible { text-decoration: underline; }
+.mx td.mx-long { white-space: normal; max-width: 320px; font-weight: 600; }

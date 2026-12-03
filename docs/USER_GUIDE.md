@@ -78,7 +78,7 @@ To stop it, press `Ctrl+C` in the terminal.
 ### Check it works
 
 ```bash
-.venv/bin/python -m pytest -q                   # expect "48 passed"
+.venv/bin/python -m pytest -q                   # expect "51 passed"
 ```
 
 ---
@@ -94,7 +94,7 @@ To stop it, press `Ctrl+C` in the terminal.
   filter by Needs action, In review or Approved. **Click a card** to see its details and jump into the case.
 - **Inside a case:** the header shows the borrower, status, the traffic light and the opinion, with exposure,
   the first line's value, the second line's value and (for troubled deals) the reserve. The menu on the left lists
-  the nine steps: ✓ means done, an amber number means something to do there.
+  the ten steps: ✓ means done, an amber number means something to do there.
 - **Throughout:**
   - Hover or tab to an **ⓘ** to see sources and explanations.
   - **Click any card marked ↗** to open its detail; press Esc to close.
@@ -178,12 +178,18 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
    - After each save, type a note and **Upload a version**. Valor shows what moved and how the value changed.
    - When you are done, give a reason and **Mark final**. The version's assumptions are carried into the case,
      each logged with your reason. Re-run the valuation.
-5. **Assumptions.**
+5. **Model.** (in-app flow) The valuation workbook's tabs, inside the case. Use this instead of the Workbook step
+   if you would rather not leave Valor.
+   - Pick a tab (Inputs, DCF, Comps, Precedents, Summary; Liquidation for troubled deals).
+   - Click a blue input cell, enter the new value and a reason, and save. The other cells recalculate. Changed
+     inputs turn brass. Hover any cell to see its formula.
+   - **Re-run valuation**. The table at the bottom then shows the workbook and the engine side by side.
+6. **Assumptions.**
    - Your changes sit at the top. Below is the workbench, one section per group (projections, cash flow,
      discount rate, multiples, exposure, downside shocks, weights).
    - Click **Adjust**, or a Y1–Y5 cell, to change a value; a rationale is required. Source values stay visible.
    - Press **Run valuation** when done.
-6. **Valuation.** Read it top to bottom:
+7. **Valuation.** Read it top to bottom:
    - Headline numbers.
    - **How the value is built:** click a method card for its workings, such as the DCF projection and sensitivity, or
      the peer set.
@@ -192,21 +198,21 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
    - **Agent commentary:** written automatically after each run; allow 15–20 s with Claude.
    - **Review checks.**
    - **What-if:** try values without saving anything.
-7. **Challenge.**
+8. **Challenge.**
    - Compare the first line's assumptions with yours, row by row.
    - Press **Ask the agent** for recommendations, then Accept, Edit or Reject each one. Edit and Reject need a
      reason.
    - Accepted changes become normal audited adjustments. Re-run the valuation afterwards.
-8. **Opinion.**
+9. **Opinion.**
    - The rules suggest a verdict. **Draft with agent** writes a rationale, conditions, top risks and questions
      for the first line.
    - Edit it, choose the verdict, and press **Save opinion**.
    - If you re-run the valuation later, save the opinion again.
-9. **Approval.**
+10. **Approval.**
    - The checklist shows what is still missing: a current valuation, decided recommendations, answered
      challenges, and an opinion on the latest run.
    - Add a note and **Submit**. The case is then frozen while it is reviewed.
-10. **Deliver.**
+11. **Deliver.**
    - Choose a template (full memo, one-page summary or slides) and press **Generate**. Untick "agent narrative"
      for a faster report without a Claude call.
    - Download .docx, open the HTML and print it to PDF, or download Markdown.

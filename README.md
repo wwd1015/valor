@@ -30,7 +30,7 @@ python3 -m venv .venv
 .venv/bin/python scripts/seed_demo_cases.py     # optional: three demo cases in different states
 .venv/bin/python scripts/seed_demo_requests.py  # optional: demo requests in the tracker workbook
 .venv/bin/python -m valor                       # http://127.0.0.1:8050
-.venv/bin/python -m pytest                      # 48 tests
+.venv/bin/python -m pytest                      # 51 tests
 ```
 
 Use **Acting as** (top right) to switch between analysts (makers) and reviewers (checkers).
@@ -72,7 +72,7 @@ Dash UI (valor/ui)  ──►  services (valor/service.py)  ──►  SQLite (c
 
 ## The review flow
 
-Each case moves through nine steps, with the audit trail alongside. Steps 2 and 3 are the Excel-first flow
+Each case moves through ten steps, with the audit trail alongside. Steps 2 and 3 are the Excel-first flow
 (see below): officers keep working in their own workbook, and Valor handles what happens around it.
 
 1. **Scope**: the review trigger and due date, the exposure, the first line's valuation package
@@ -83,21 +83,24 @@ Each case moves through nine steps, with the audit trail alongside. Steps 2 and 
    Every point cites its document and place.
 3. **Workbook**: upload the underwriter's workbook; Valor fills a copy of the valuation workbook; then upload
    each version you save in Excel and mark one final.
-4. **Assumptions**: your changes pinned at the top, then a workbench of every input by group. Each input
+4. **Model** (in-app flow, option 1): the valuation workbook's tabs as grids in the app, laid out as in Excel.
+   Click an input cell to change it, with a reason; every other cell is recalculated from the workbook's own
+   formulas. A table shows whether the workbook and the engine agree, output by output.
+5. **Assumptions**: your changes pinned at the top, then a workbench of every input by group. Each input
    shows its source, and five-year projections are shown as a Y1–Y5 grid. Every change needs a rationale.
-5. **Valuation**: headline numbers; how the value is built (football field, method cards that expand into
+6. **Valuation**: headline numbers; how the value is built (football field, method cards that expand into
    their workings); what it means for the loan (downside case and policy tests with headroom for
    performing deals; PV of recovery, specific reserve and claims stack for troubled ones); agent commentary
    (written automatically after each run) beside the review checks; and a **What-if** sandbox.
-6. **Challenge**: first line vs second line, assumption by assumption, with a traffic light per row;
+7. **Challenge**: first line vs second line, assumption by assumption, with a traffic light per row;
    reviewer challenges to answer; agent recommendations to accept, edit or reject.
-7. **Opinion**: Concur / Concur with exceptions / Do not concur, with rationale, conditions, top risks and
+8. **Opinion**: Concur / Concur with exceptions / Do not concur, with rationale, conditions, top risks and
    questions for the first line. Rules suggest a verdict (traffic light on variance: green ≤ 5%,
    amber ≤ 15%, red > 15%; policy tests; high-severity checks). The agent can draft it; the analyst decides.
-8. **Approval**: maker-checker. Submitting needs a current valuation, decided recommendations, answered
+9. **Approval**: maker-checker. Submitting needs a current valuation, decided recommendations, answered
    challenges and an opinion on the latest run. A different person with the reviewer role approves (which
    locks the case) or sends it back.
-9. **Deliver**: the memo (opinion first) in any template, as HTML (print to PDF), .docx and Markdown, plus
+10. **Deliver**: the memo (opinion first) in any template, as HTML (print to PDF), .docx and Markdown, plus
    a prefilled Gmail compose link. Valor never sends email.
 
 **Reviewer challenges.** While a case is in review its inputs are frozen. The reviewer uses What-if to
@@ -176,6 +179,23 @@ laptop and in the shared folder since the last sync, or Drive kept two copies (`
 saving and loading that case and pauses changes to it. The case page shows the versions with when each last
 changed; keep one. The others move to the case's `history/` folder, and the audit entries from every version stay
 on the record, so the audit log can show a fork.
+
+## In-app flow (option 1)
+
+The officer works the valuation model inside Valor instead of in Excel. The Model step shows each tab of the
+valuation workbook (`workbook/master_valuation.xlsx`) as a grid with rows and columns as in Excel:
+
+- **Input cells** are the cells mapped to case inputs in `workbook/mapping.yaml`. Clicking one opens the usual
+  adjustment dialog; the change needs a reason and is logged like any input change. Changed cells turn brass.
+- **Every other cell** is recalculated from the workbook's own formulas with the `formulas` package (no Excel, no
+  model output). Hover a cell to see its formula. Mapped output cells are underlined.
+- **Workbook against the engine.** After a run, each mapped output is shown next to the engine's figure. The
+  engine run stays the official valuation; the table shows the two agree within 1%.
+
+The Model step and the Excel-first Workbook step sit side by side, so the team can compare the two ways of working.
+PLACEHOLDER: the tabs come from the mock master workbook. With the team's real template, map its input and output
+cells in `workbook/mapping.yaml`. The `formulas` package covers common Excel functions; check the real template's
+functions recalculate before relying on it.
 
 ## Excel-first flow (option 2)
 
@@ -316,6 +336,7 @@ valor/report/      findings builder and renderers (HTML, .docx, Markdown)
 valor/transfer.py  underwriter workbook -> valuation workbook (lanes, checks, writing the copy)
 valor/versions.py  workbook versions: read by cell map, change view, final
 valor/profile.py   loan documents -> deal profile with verified citations
+valor/model.py     option 1: workbook tabs as grids, recalculated from the workbook's formulas
 valor/casefiles.py cases in the shared folder: save, load, conflicting versions
 valor/tracker.py   request tracker workbook: file access (lock, Excel check), scope grid, assignment, timing
 valor/service.py   every state change (requests, cases, inputs, runs, recommendations, opinion, challenges, maker-checker)

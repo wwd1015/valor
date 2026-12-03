@@ -21,9 +21,9 @@ from valor.ui import charts
 from valor.ui.components import (section as _section, checklist, expandable as _expandable, kv_table as _kv_table, agent_voice, badge, df_table, empty_state, kpis, mini, rag_chip, status_badge, step_head,
                                  table, tip, verdict_chip, who)
 from valor.workflow import template
-from valor.ui.pages import option2
+from valor.ui.pages import option1, option2
 
-STEPS = [("scope", "Scope"), ("documents", "Documents"), ("workbook", "Workbook"), ("assumptions", "Assumptions"), ("valuation", "Valuation"),
+STEPS = [("scope", "Scope"), ("documents", "Documents"), ("workbook", "Workbook"), ("model", "Model"), ("assumptions", "Assumptions"), ("valuation", "Valuation"),
          ("challenge", "Challenge"), ("opinion", "Opinion"), ("approval", "Approval"), ("deliver", "Deliver")]
 ALIASES = {"intake": "scope", "data": "scope", "inputs": "assumptions", "recommendations": "challenge",
            "review": "approval", "report": "deliver", "share": "deliver"}
@@ -63,6 +63,8 @@ def _context(case: dict) -> dict:
 def _rail_state(case: dict, step: str, ctx: dict) -> tuple[str, str]:
     if step in ("documents", "workbook"):
         return option2.rail_state(case, step)
+    if step == "model":
+        return option1.rail_state(case, ctx)
     pulled = bool(case["data_pulled_at"])
     if step == "scope":
         return ("", "done") if pulled else ("start", "todo")
@@ -110,7 +112,7 @@ def render(case_id: str, step: str, uid: str) -> html.Div:
                           html.Span(str(len(store.audit_trail(case_id))), className="rail-state")],
                          href=f"/case/{case_id}/audit", className="active" if step == "audit" else ""))
 
-    body = {"scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "assumptions": _assumptions, "valuation": _valuation,
+    body = {"scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "model": option1.model_step, "assumptions": _assumptions, "valuation": _valuation,
             "challenge": _challenge, "opinion": _opinion, "approval": _approval, "deliver": _deliver,
             "audit": _audit}.get(step, _scope)(case, t, uid, ctx)
     return html.Div([_band(case, t, ctx), _statusline(case, uid, ctx),
