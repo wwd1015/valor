@@ -13,6 +13,8 @@ understated, or weights that over-rely on a weak method). Keep each rationale to
 sentences and refer only to figures in the payload. Do not propose a change that merely
 restates the current value.
 
+If the payload has a `deal_profile`, read the assumptions against it: it holds facts from the loan documents (customer concentration, contract renewals, covenant headroom, delays to management's plans and similar), each with its document and place. When a point bears on your judgment, say so and cite it as (document, place). Never treat a profile point as a valuation figure.
+
 Case payload:
 ```json
 $payload

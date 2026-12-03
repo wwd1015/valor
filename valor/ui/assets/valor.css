@@ -524,3 +524,11 @@ a.chip { text-decoration: none; }
 .ck { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 0.6875rem; font-weight: 700; flex: none; }
 .ck.ok { background: #10b981; color: #fff; }
 .ck.no { background: var(--bad-bg); color: var(--bad-fg); box-shadow: inset 0 0 0 1px var(--bad-ring); }
+
+/* option 2: Documents and Workbook steps */
+.profile-points { margin: 6px 0 0; padding-left: 20px; }
+.profile-points li { margin: 0 0 6px; line-height: 1.5; color: var(--ink-800); }
+.card.warn { border-left: 3px solid var(--warn-border, #f59e0b); }
+input.inp.small { padding: 5px 8px; font-size: 0.8125rem; }
+.field { margin-bottom: 10px; }
+.field > label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--ink-600); margin-bottom: 4px; }

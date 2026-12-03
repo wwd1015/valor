@@ -1,0 +1,56 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Length 247 >>
+stream
+BT /F1 11 Tf 72 740 Td 14 TL
+(Summary of terms) Tj T*
+(Borrower: Harbor Point Logistics) Tj T*
+(Facility: Senior secured term loan B, first lien) Tj T*
+(Amount: USD 180,000,000) Tj T*
+(Origination: March 2021) Tj T*
+(Maturity: March 2028) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 336 >>
+stream
+BT /F1 11 Tf 72 740 Td 14 TL
+(Pricing: SOFR + 3.75%, 0.50% floor) Tj T*
+(Amortization: 1% per year, balance at maturity) Tj T*
+(Security: first lien on substantially all assets) Tj T*
+(Financial covenants: net leverage 4.75x stepping to 4.25x; fixed charge coverage 1.20x) Tj T*
+(Guarantors: all material domestic subsidiaries) Tj T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000489 00000 n 
+0000000615 00000 n 
+0000001002 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1128
+%%EOF

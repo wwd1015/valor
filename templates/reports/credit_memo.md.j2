@@ -50,6 +50,17 @@ No opinion recorded yet.
 | Commitment / outstanding | {{ deal.commitment }} / {{ deal.outstanding }} |
 | Risk status | {{ deal.risk_status }} · internal rating {{ deal.internal_rating }} |
 | Relationship manager | {{ deal.relationship_manager }} |
+{% if workbook %}| Valuation workbook | Version {{ workbook.version }} of {{ workbook.n_versions }} (final), {{ workbook.file | cell }}, uploaded {{ workbook.uploaded }} · sha256 {{ workbook.sha256 }} |
+{% if workbook.range_text %}| Workbook concluded value (official) | {{ workbook.range_text }} USD m |
+{% endif %}{% endif %}
+{% if deal_profile %}
+{{ "\n" }}## Deal context from the loan documents
+{{ "\n" }}
+{%- for s in deal_profile %}
+**{{ s.name }}.** {% if s.points %}{% for p in s.points %}{{ p.text }} *({{ p.source }})*{% if not loop.last %} {% endif %}{% endfor %}{% else %}Not found in the documents.{% endif %}
+{{ "\n" }}
+{%- endfor %}
+{% endif %}
 
 {% if earnings %}
 ## Earnings: normalized EBITDA

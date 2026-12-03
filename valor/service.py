@@ -179,7 +179,7 @@ def adjust_input(case_id: str, key: str, new_value: float, rationale: str, actor
 
 def adjustments(case_id: str) -> list[dict]:
     """Net adjustments: every input whose value differs from source, with its latest rationale."""
-    trail = [e for e in store.audit_trail(case_id) if e["event"] in ("input_adjusted", "recommendation_applied")]
+    trail = [e for e in store.audit_trail(case_id) if e["event"] in ("input_adjusted", "recommendation_applied", "workbook_applied")]
     last = {}
     for e in trail:
         last[e["field"]] = e

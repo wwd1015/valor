@@ -56,6 +56,22 @@ CREATE TABLE IF NOT EXISTS challenges (
   field TEXT, label TEXT, unit TEXT, analyst_value REAL, proposed_value REAL, comment TEXT, impact JSON,
   status TEXT DEFAULT 'open', response TEXT, resolved_by TEXT, resolved_at TEXT
 );
+CREATE TABLE IF NOT EXISTS transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, ts TEXT, actor TEXT, filename TEXT, path TEXT, sha256 TEXT,
+  template TEXT, version TEXT, status TEXT, result JSON, output_path TEXT, finalized_by TEXT, finalized_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workbook_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, n INTEGER, ts TEXT, actor TEXT, filename TEXT, path TEXT,
+  sha256 TEXT, note TEXT, inputs JSON, outputs JSON, changes JSON, final INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS case_documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, ts TEXT, actor TEXT, filename TEXT, path TEXT, sha256 TEXT,
+  kind TEXT, pages JSON, n_pages INTEGER, unread_pages JSON
+);
+CREATE TABLE IF NOT EXISTS deal_profiles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, ts TEXT, actor TEXT, source TEXT, documents JSON,
+  sections JSON, note TEXT
+);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, ts TEXT, actor TEXT, event TEXT,
   field TEXT, label TEXT, old_value TEXT, new_value TEXT, source_value TEXT, rationale TEXT,
@@ -75,6 +91,15 @@ _initialized: set[str] = set()
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def case_dir(case_id: str, *sub: str):
+    """Files that belong to one case: underwriter uploads, workbook versions, loan documents."""
+    p = db_path().parent / "cases" / case_id
+    for part in sub:
+        p = p / part
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def db_path():

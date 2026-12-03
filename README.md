@@ -66,29 +66,35 @@ Dash UI (valor/ui)  ──►  services (valor/service.py)  ──►  SQLite (c
 
 ## The review flow
 
-Each case moves through eight steps, with the audit trail alongside:
+Each case moves through ten steps, with the audit trail alongside. Steps 2 and 3 are the Excel-first flow
+(see below): officers keep working in their own workbook, and Valor handles what happens around it.
 
 1. **Scope**: the review trigger and due date, the exposure, the first line's valuation package
    (EBITDA, multiple, WACC, growth, recovery), and the pulled data. Each table is shown in a tab, with a CSV
    download per table and an Excel workbook of everything.
-2. **Earnings**: the EBITDA bridge. Management presents adjusted EBITDA with add-backs; the second line
+2. **Documents**: the loan documents (PDF, Word, text) become a fixed deal profile: borrower, deal and
+   origination, collateral and structure, industry and company risks, and points that bear on assumptions.
+   Every point cites its document and place.
+3. **Workbook**: upload the underwriter's workbook; Valor fills a copy of the valuation workbook; then upload
+   each version you save in Excel and mark one final.
+4. **Earnings**: the EBITDA bridge. Management presents adjusted EBITDA with add-backs; the second line
    accepts each in whole or part (defaults: synergies 0%, pro forma 50%, one-time/QoE-verified 100%).
    Normalized EBITDA drives every multiple. Accepted add-backs above 20% of reported EBITDA are flagged.
-3. **Assumptions**: your changes pinned at the top, then a workbench of every input by group. Each input
+5. **Assumptions**: your changes pinned at the top, then a workbench of every input by group. Each input
    shows its source, and five-year projections are shown as a Y1–Y5 grid. Every change needs a rationale.
-4. **Valuation**: headline numbers; how the value is built (football field, method cards that expand into
+6. **Valuation**: headline numbers; how the value is built (football field, method cards that expand into
    their workings); what it means for the loan (downside case and policy tests with headroom for
    performing deals; PV of recovery, specific reserve and claims stack for troubled ones); agent commentary
    (written automatically after each run) beside the review checks; and a **What-if** sandbox.
-5. **Challenge**: first line vs second line, assumption by assumption, with a traffic light per row;
+7. **Challenge**: first line vs second line, assumption by assumption, with a traffic light per row;
    reviewer challenges to answer; agent recommendations to accept, edit or reject.
-6. **Opinion**: Concur / Concur with exceptions / Do not concur, with rationale, conditions, top risks and
+8. **Opinion**: Concur / Concur with exceptions / Do not concur, with rationale, conditions, top risks and
    questions for the first line. Rules suggest a verdict (traffic light on variance: green ≤ 5%,
    amber ≤ 15%, red > 15%; policy tests; high-severity checks). The agent can draft it; the analyst decides.
-7. **Approval**: maker-checker. Submitting needs a current valuation, decided recommendations, answered
+9. **Approval**: maker-checker. Submitting needs a current valuation, decided recommendations, answered
    challenges and an opinion on the latest run. A different person with the reviewer role approves (which
    locks the case) or sends it back.
-8. **Deliver**: the memo (opinion first) in any template, as HTML (print to PDF), .docx and Markdown, plus
+10. **Deliver**: the memo (opinion first) in any template, as HTML (print to PDF), .docx and Markdown, plus
    a prefilled Gmail compose link. Valor never sends email.
 
 **Reviewer challenges.** While a case is in review its inputs are frozen. The reviewer uses What-if to
@@ -96,6 +102,42 @@ override any assumption and see the effect on value, LTV, coverage, reserve, the
 suggested verdict; nothing is saved. If it matters, the reviewer sends the case back with those values as
 challenges. The analyst accepts each one (the value is applied as an audited adjustment) or declines it with a
 written response, then re-runs, re-confirms the opinion and resubmits.
+
+## Excel-first flow (option 2)
+
+Officers change several linked assumptions at once across the workbook's tabs and save interim versions, so
+Excel stays the primary tool. Valor takes over the work around it. The design and its reasoning are in the
+redesign note; option 1, rebuilding selected tabs inside Valor, is the longer-term goal.
+
+**Transfer.** Upload the underwriter's workbook. Valor reads the template name and version from its cover and
+uses the matching cell map in `config/underwriter/`. An unknown version is refused. Each field lands in a lane:
+
+| Lane | When | Who decides |
+|---|---|---|
+| Mapped | A number at the expected cell, under the expected label or one of its other names | Rules |
+| Proposed | The row moved or was renamed. Valor lists candidate rows; Claude picks one and says why | You: accept, enter a value with a note, or reject |
+| Blocked | A needed field is missing, or a check fails (units, EBITDA above revenue, growth or margins out of range) | Nobody: fix the file |
+
+Claude only chooses a cell; the value is read from it. When every proposal is decided, Valor writes a copy of
+the valuation template with the underwriter's figures, fills the other inputs from Valor's data pull, and lists
+anything left for you. The transfer report (CSV) shows every cell.
+
+**Versions.** Upload each version you save, with a one-line note. Valor reads the assumptions and results by the
+workbook's cell map, shows what moved since the last version and how the value changed, and keeps a summary at
+the top. Marking a version final carries its assumptions into the case as logged input changes with your
+reason. The memo shows the final workbook's concluded value as the official figure.
+
+**Deal profile.** Valor reads PDFs (OCR for scanned pages when Tesseract is installed; otherwise those pages are
+listed as unread), Word and text. Export Google Docs to PDF or Word first. Claude fills five fixed sections and
+must quote its source; Valor drops any point whose quote is not at the cited place. The challenge, opinion and
+memo read the profile. You can edit or remove any point, with a reason.
+
+**Note.** Valor's engine still runs the Valuation, Challenge and Opinion steps on the carried-in inputs. Its
+figures can differ from the workbook's, because the engine applies Valor's own earnings bridge. A planned check
+will compare the two once the team's real template is stable.
+
+Mock files: `python scripts/build_mock_underwriter.py` writes underwriter workbooks (clean and edited) to
+`data/mock/underwriter/` and loan documents to `data/mock/loan_docs/`.
 
 ## Auditability
 
@@ -181,7 +223,8 @@ text (`valor/ui/assets/valor.css`).
 ## Repository map
 
 ```
-config/            settings (agent, policy, review), data-source table map, users, engine registry, workflows/*.yaml
+config/            settings (agent, policy, review), data-source table map, users, engine registry, workflows/*.yaml,
+                   underwriter/*.yaml (cell maps per underwriter template version)
 data/mock/         placeholder Snowflake tables (scripts/seed_mock_data.py)
 workbook/          mock master workbook + cell mapping (scripts/build_mock_workbook.py)
 prompts/           system prompt and one prompt per agent task
@@ -193,6 +236,9 @@ valor/engine/      dcf, comps, precedents, liquidation, distressed, waterfall, r
 valor/agent/       claude -p runner, tasks, numguard
 valor/excel/       workbook recalculation, parity, translation CLI
 valor/report/      findings builder and renderers (HTML, .docx, Markdown)
+valor/transfer.py  underwriter workbook -> valuation workbook (lanes, checks, writing the copy)
+valor/versions.py  workbook versions: read by cell map, change view, final
+valor/profile.py   loan documents -> deal profile with verified citations
 valor/service.py   every state change (cases, inputs, runs, recommendations, opinion, challenges, maker-checker)
 valor/ui/          Dash app: app.py (shell, callbacks, file routes), pages/, components.py, charts.py, assets/
 apps_script/       Google Workspace hook (placeholder)

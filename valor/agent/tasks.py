@@ -86,6 +86,9 @@ REC_SCHEMA = {
 def recommend(case: dict, run: dict, inputs: list[dict]) -> tuple[list[dict], dict]:
     payload = {"case": case_summary(case), "inputs": input_table(inputs), "results": compact_results(run),
                "checks": run["checks"]}
+    prof = profile_context(case["id"])
+    if prof:
+        payload["deal_profile"] = prof
     prompt = prompt_text("recommend", payload=json.dumps(payload, indent=1, default=str))
 
     def mock():
@@ -153,6 +156,8 @@ NARRATIVE_SCHEMA = {"type": "object", "properties": {
 def draft_narrative(findings: dict) -> tuple[dict, dict]:
     payload = {k: findings[k] for k in ("deal", "workflow", "results", "conclusion", "adjustments", "recommendations",
                                         "opinion", "earnings", "comparison", "downside", "reserve")}
+    if findings.get("deal_profile"):
+        payload["deal_profile"] = findings["deal_profile"]
     prompt = prompt_text("narrative", payload=json.dumps(payload, indent=1, default=str))
 
     def mock():
@@ -214,6 +219,9 @@ OPINION_SCHEMA = {"type": "object", "properties": {
 def draft_opinion(case: dict, run: dict, inputs: list[dict], suggested: str | None) -> tuple[dict, dict]:
     payload = {"case": case_summary(case), "results": compact_results(run), "checks": run["checks"],
                "rule_based_suggestion": suggested}
+    prof = profile_context(case["id"])
+    if prof:
+        payload["deal_profile"] = prof
     prompt = prompt_text("opinion", payload=json.dumps(payload, indent=1, default=str))
 
     def mock():
@@ -235,3 +243,74 @@ def draft_opinion(case: dict, run: dict, inputs: list[dict], suggested: str | No
     data, meta = call("opinion", case["id"], prompt, OPINION_SCHEMA, mock)
     meta["unverified_numbers"] = numguard.unverified_numbers(json.dumps(data), payload)
     return data, meta
+
+
+# ── transfer proposals ───────────────────────────────────────────────
+
+TRANSFER_SCHEMA = {
+    "type": "object",
+    "properties": {"proposals": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "field": {"type": "string"},
+            "cell": {"type": ["string", "null"], "description": "one of the candidate cells, or null if none fits"},
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "reason": {"type": "string"},
+        },
+        "required": ["field", "cell", "confidence", "reason"]}}},
+    "required": ["proposals"],
+}
+
+
+def transfer_proposals(case: dict, umap: dict, open_fields: dict, use_agent: bool = True) -> tuple[dict, dict]:
+    """For each field the rules could not place, pick the candidate cell that holds it. Claude chooses a cell
+    and explains; it never supplies a number (the value is read from the chosen cell)."""
+    payload = {"case": case_summary(case), "template": f"{umap['template']} {umap['version']}",
+               "units": umap["identify"].get("units_expected"),
+               "fields": [{"field": k, "expected_label": umap["fields"][k]["label"],
+                           "other_names": umap["fields"][k].get("aliases", []), "expected_cell": f["expected_cell"],
+                           "why_not_mapped": f["reason"],
+                           "candidates": [{"cell": c["cell"], "row_label": c["row_label"], "value": c["value"],
+                                           "label_similarity": c["score"]} for c in f["candidates"]]}
+                          for k, f in open_fields.items()]}
+    prompt = prompt_text("transfer", payload=json.dumps(payload, indent=1, default=str))
+
+    def mock():
+        return {"proposals": [{"field": k, "cell": f["candidates"][0]["cell"], "confidence": f["candidates"][0]["score"],
+                               "reason": f"Row “{f['candidates'][0]['row_label']}” is the closest match to "
+                                         f"“{umap['fields'][k]['label']}”."} for k, f in open_fields.items()]}
+
+    data, meta = call("transfer", case["id"], prompt, TRANSFER_SCHEMA, mock, use_agent=use_agent)
+    return {p["field"]: p for p in data.get("proposals", [])}, meta
+
+
+# ── deal profile ─────────────────────────────────────────────────────
+
+def _profile_schema() -> dict:
+    from valor.profile import SECTION_KEYS
+    point = {"type": "object", "properties": {
+        "text": {"type": "string", "description": "the point, in one or two plain sentences"},
+        "doc": {"type": "string", "description": "document name exactly as given"},
+        "loc": {"type": "string", "description": "place exactly as given (p. N, § heading, para N)"},
+        "quote": {"type": "string", "description": "words copied exactly from that place that support the point"}},
+        "required": ["text", "doc", "loc", "quote"]}
+    return {"type": "object", "properties": {"sections": {
+        "type": "object", "properties": {k: {"type": "object", "properties": {
+            "points": {"type": "array", "maxItems": 6, "items": point}}, "required": ["points"]} for k in SECTION_KEYS},
+        "required": SECTION_KEYS}}, "required": ["sections"]}
+
+
+def deal_profile(case: dict, chunks: list[dict], use_agent: bool = True) -> tuple[dict, dict]:
+    from valor.profile import SECTIONS, mock_profile
+    payload = {"case": case_summary(case),
+               "sections": [{"key": k, "name": n, "covers": d} for k, n, d in SECTIONS],
+               "documents": chunks}
+    prompt = prompt_text("deal_profile", payload=json.dumps(payload, indent=1, default=str))
+    data, meta = call("deal_profile", case["id"], prompt, _profile_schema(), lambda: {"sections": mock_profile(chunks)},
+                      use_agent=use_agent)
+    return data, meta
+
+
+def profile_context(case_id: str) -> dict | None:
+    from valor import profile
+    return profile.compact(case_id)

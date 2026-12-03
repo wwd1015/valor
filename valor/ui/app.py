@@ -11,7 +11,10 @@ from pathlib import Path
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from flask import Response, abort, send_file
 
+from valor import profile as profile_mod
 from valor import service, share, store
+from valor import transfer as transfer_mod
+from valor import versions as versions_mod
 from valor.agent import runner
 from valor.config import settings, user, users
 from valor.fmt import display_value, fmt, parse_input
@@ -93,7 +96,7 @@ app.layout = html.Div([
                   html.Button("Cancel", id="rec-cancel", className="btn link")], className="btn-row"),
     ]),
     html.Footer(html.Div([html.Span(f"{settings()['app']['institution']} · prototype · all data is mock"),
-                          html.Span("Numbers come from the deterministic engine; Claude advises.")], className="page-foot"),
+                          html.Span("Numbers come from your workbook or the deterministic engine; Claude advises.")], className="page-foot"),
                 className="page"),
 ])
 
@@ -215,9 +218,33 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             LAST_PARITY["rows"] = [workbook.parity(m) for m in engine_registry()]
             ok = sum(1 for p in LAST_PARITY["rows"] if p["ok"])
             msg = f"Parity: {ok} of {len(LAST_PARITY['rows'])} methods match the workbook."
+        elif name == "profile-build":
+            p = profile_mod.build(cid, uid)
+            nf = [k for k, v in p["sections"].items() if v["status"] == "not_found"]
+            msg = f"Deal profile built ({p['source']})." + (f" Not found: {', '.join(nf)}." if nf else "")
+        elif name == "profile-edit":
+            idx = int(fields.get("pe-index") or 0) - 1
+            profile_mod.edit_point(cid, fields.get("pe-section"), idx, fields.get("pe-text") or "", uid, fields.get("pe-why") or "")
+            msg = "Profile point updated."
+        elif name.startswith("tp-finalize:"):
+            t = transfer_mod.finalize(int(name.split(":")[1]), uid)
+            msg = f"Valuation workbook written ({len(t['result']['written']['underwriter'])} values from the underwriter file)."
+        elif name.startswith(("tp-accept:", "tp-edit:", "tp-reject:")):
+            verb, tid, fld = name.split(":", 2)
+            decision = verb[3:]
+            val = fields.get(f"tp-val:{fld}")
+            transfer_mod.decide(int(tid), fld, decision, uid, value=None if val in (None, "") else float(val),
+                                note=fields.get(f"tp-note:{fld}") or "")
+            msg = {"accept": "Proposal accepted.", "edit": "Value entered.", "reject": "Proposal rejected."}[decision]
+        elif name.startswith("ver-final:"):
+            vid = int(name.split(":")[1])
+            v = versions_mod.mark_final(vid, uid, fields.get(f"ver-why:{vid}") or "")
+            msg = f"Version {v['n']} is final; {len(v['applied'])} assumption(s) carried into the case. Re-run the valuation."
         else:
             return no_update, no_update, no_update
         return (tick or 0) + 1, toast(msg), ""
+    except (transfer_mod.TransferError, versions_mod.VersionError, profile_mod.ProfileError) as e:
+        return no_update, toast(str(e), "error"), ""
     except service.ReviewError as e:
         return no_update, toast(str(e), "error"), ""
     except Exception as e:  # noqa: BLE001
@@ -419,6 +446,71 @@ def upload_template(contents, filename, path, uid, tick):
     return (tick or 0) + 1, toast(f"Template “{meta['name']}” added. Choose it from the list.")
 
 
+# ── option 2 uploads: underwriter file, loan documents, workbook versions ──
+
+def _raw(contents: str) -> bytes:
+    return base64.b64decode(contents.split(",", 1)[1])
+
+
+def _as_list(x) -> list:
+    """dcc.Upload gives a string for one file and a list for several; this always returns a list."""
+    if x is None:
+        return []
+    return [x] if isinstance(x, str) else list(x)
+
+
+@app.callback(Output("tick", "data", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input({"type": "upload", "name": "uw"}, "contents"), State({"type": "upload", "name": "uw"}, "filename"),
+              State("url", "pathname"), State("user", "value"), State("tick", "data"), prevent_initial_call=True)
+def upload_underwriter(contents, filename, path, uid, tick):
+    contents, filename = _as_list(contents), _as_list(filename)
+    if not contents:
+        return no_update, no_update
+    try:
+        t = transfer_mod.start(_case_id(path), filename[0], _raw(contents[0]), uid)
+    except (transfer_mod.TransferError, service.ReviewError) as e:
+        return no_update, toast(str(e), "error")
+    f = t["result"]["fields"].values()
+    n = {lane: sum(1 for x in f if x["lane"] == lane) for lane in ("mapped", "proposed", "blocked")}
+    return (tick or 0) + 1, toast(f"{t['template']} {t['version']}: {n['mapped']} mapped, {n['proposed']} to decide, "
+                                  f"{n['blocked']} blocked.", "error" if n["blocked"] else "ok")
+
+
+@app.callback(Output("tick", "data", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input({"type": "upload", "name": "docs"}, "contents"), State({"type": "upload", "name": "docs"}, "filename"),
+              State("url", "pathname"), State("user", "value"), State("tick", "data"), prevent_initial_call=True)
+def upload_documents(contents, filenames, path, uid, tick):
+    contents, filenames = _as_list(contents), _as_list(filenames)
+    if not contents:
+        return no_update, no_update
+    added, errors = 0, []
+    for c, fn in zip(contents, filenames):
+        try:
+            profile_mod.add_document(_case_id(path), fn, _raw(c), uid)
+            added += 1
+        except (profile_mod.ProfileError, service.ReviewError) as e:
+            errors.append(str(e))
+    msg = f"Added {added} document(s)." + (" " + " ".join(errors) if errors else "")
+    return (tick or 0) + 1, toast(msg, "error" if errors and not added else "ok")
+
+
+@app.callback(Output("tick", "data", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input({"type": "upload", "name": "wbv"}, "contents"), State({"type": "upload", "name": "wbv"}, "filename"),
+              State({"type": "field", "name": ALL}, "value"), State({"type": "field", "name": ALL}, "id"),
+              State("url", "pathname"), State("user", "value"), State("tick", "data"), prevent_initial_call=True)
+def upload_version(contents, filename, values, ids, path, uid, tick):
+    contents, filename = _as_list(contents), _as_list(filename)
+    if not contents:
+        return no_update, no_update
+    note = {i["name"]: v for i, v in zip(ids, values)}.get("ver-note") or ""
+    try:
+        v = versions_mod.upload(_case_id(path), filename[0], _raw(contents[0]), note, uid)
+    except (versions_mod.VersionError, service.ReviewError) as e:
+        return no_update, toast(str(e), "error")
+    n = len(v["changes"].get("inputs", []))
+    return (tick or 0) + 1, toast(f"Version {v['n']} read." + ("" if v["changes"].get("first") else f" {n} assumption(s) changed."))
+
+
 # ── share ────────────────────────────────────────────────────────────
 
 def _split(s):
@@ -480,6 +572,29 @@ def report_file(rid: int, kind: str):
         abort(404)
     path = rep[f"{kind}_path"]
     return send_file(path, as_attachment=kind != "html", download_name=Path(path).name)
+
+
+@server.route("/files/workbook/transfer/<int:tid>")
+def transfer_workbook(tid: int):
+    t = store.one("SELECT * FROM transfers WHERE id = ?", (tid,))
+    if not t or not t["output_path"]:
+        abort(404)
+    store.audit(t["case_id"], "system", "workbook_downloaded", details={"transfer_id": tid})
+    return send_file(t["output_path"], as_attachment=True, download_name=Path(t["output_path"]).name)
+
+
+@server.route("/files/workbook/transfer/<int:tid>.csv")
+def transfer_csv(tid: int):
+    try:
+        rows = transfer_mod.report_rows(transfer_mod.get(tid))
+    except transfer_mod.TransferError:
+        abort(404)
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
+    w.writeheader()
+    w.writerows(rows)
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=transfer_{tid}.csv"})
 
 
 @server.route("/files/data/<case_id>.xlsx")
