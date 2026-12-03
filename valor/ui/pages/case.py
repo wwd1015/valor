@@ -134,7 +134,8 @@ def _band(case, t, ctx) -> html.Div:
         if rv:
             stats.append(mini("Reserve", money(rv["reserve_mid"]), pct(rv["reserve_pct_mid"])))
     op = case["opinion"]
-    return html.Div([
+    conflict_box = _conflict_box(case["id"])
+    band = html.Div([
         html.Div([
             html.Div([status_badge(case["status"]), badge(t["name"], "accent" if t["id"] == "troubled" else ""),
                       rag_chip(c.get("rag")) if c else None, verdict_chip(op["verdict"]) if op else None], className="band-badges"),
@@ -147,6 +148,7 @@ def _band(case, t, ctx) -> html.Div:
         ]),
         html.Div(stats, className="band-stats"),
     ], className="band")
+    return html.Div([conflict_box, band]) if conflict_box else band
 
 
 def _statusline(case, uid=None, ctx=None):
@@ -167,6 +169,29 @@ def _statusline(case, uid=None, ctx=None):
                          dcc.Link(f"Answer {n} challenge(s) →", href=f"/case/{cid}/challenge", style={"marginLeft": "auto", "whiteSpace": "nowrap"})
                          if n else None], className="statusline returned")
     return None
+
+
+def _conflict_box(cid: str):
+    """Shown when the case changed on this laptop and in the shared folder (or Drive kept two copies)."""
+    from valor import casefiles
+    c = casefiles.conflict(cid)
+    if not c:
+        return None
+    rows = []
+    for v in service.case_versions(cid):
+        rows.append(html.Div([
+            html.Div([html.Div(v["label"], className="card-title"),
+                      html.Div(f"last change {str(v['last_change'])[:16].replace('T', ' ')} UTC · status {v['status']} · "
+                               f"{v['runs']} run(s) · {v['audit_entries']} audit entries", className="card-metric")]),
+            html.Button("Keep this version", id=act(f"case-keep:{cid}:{v['key']}"), className="btn small"),
+        ], className="card", style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}))
+    return html.Div([
+        step_head("Two versions of this case", [tip("The case changed on this laptop and in the shared case folder, or "
+                                                      "Google Drive kept two copies. Changes are paused until you keep one. "
+                                                      "The other goes to the case's history folder, and audit entries from "
+                                                      "both are kept.")]),
+        html.Div(rows, className="cards wide"),
+    ], className="gate")
 
 
 def _next(label: str, href: str):

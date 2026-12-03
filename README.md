@@ -30,7 +30,7 @@ python3 -m venv .venv
 .venv/bin/python scripts/seed_demo_cases.py     # optional: three demo cases in different states
 .venv/bin/python scripts/seed_demo_requests.py  # optional: demo requests in the tracker workbook
 .venv/bin/python -m valor                       # http://127.0.0.1:8050
-.venv/bin/python -m pytest                      # 44 tests
+.venv/bin/python -m pytest                      # 48 tests
 ```
 
 Use **Acting as** (top right) to switch between analysts (makers) and reviewers (checkers).
@@ -42,7 +42,8 @@ Run with `VALOR_AGENT_MODE=mock` to use deterministic rules instead of Claude (f
 |---|---|---|
 | `VALOR_PORT` | `8050` | Port for the web app |
 | `VALOR_AGENT_MODE` | from `config/settings.yaml` (`auto`) | `auto` (Claude if the CLI is on PATH, else rules), `claude`, or `mock` |
-| `VALOR_DB` | `var/valor.db` | SQLite file; point at a copy to experiment without touching your cases |
+| `VALOR_DB` | `var/valor.db` | This laptop's working copy (SQLite) |
+| `VALOR_CASES` | `var/cases` | Shared case folder; point at the folder in your synced Drive. With `VALOR_DB`, point both at scratch paths to experiment |
 | `VALOR_TRACKER` | `var/tracker/valuation_requests.xlsx` | Request tracker workbook; point at the copy in your synced Drive folder |
 | `VALOR_CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
 | `VALOR_DEBUG` | off | `1` runs Dash in debug mode |
@@ -151,7 +152,30 @@ and the Requests page shows **Merge it**. The merge adds requests that are only 
 id used for two different requests, takes the later change where both laptops changed the same request, and keeps
 every row of both Audit log tabs. The copy then moves to `merged_copies/`, and the merge is logged.
 
-Each laptop keeps its own cases in its own `var/valor.db`. A request's case link points at the owner's laptop.
+Cases are shared the same way: see [Cases in a shared folder](#cases-in-a-shared-folder), so a request's case link
+opens on every laptop.
+
+## Cases in a shared folder
+
+`storage.cases_dir` in `config/settings.yaml` (or `VALOR_CASES`) points at a folder in the team's Google Drive,
+synced to each laptop. Everyone who points Valor at it sees every case.
+
+- **One folder per case.** `VAL-2026-0007/` holds `case.json` (everything Valor knows about the case, including its
+  audit log) and the case's files: underwriter uploads, workbook versions, loan documents and reports. Paths inside
+  `case.json` are relative to the shared folder, since each laptop mounts Drive at its own path.
+- **This laptop's SQLite file is a working copy.** After each change Valor writes the case's `case.json` (to a
+  temp file, then replaces it, so Drive never uploads half a file). Before each page it reads in any case whose
+  `case.json` changed on another laptop. Audit entries are only ever added.
+- **Ids.** A new case claims its id by creating its folder. Row ids (runs, reports, uploads, audit entries) are
+  generated so that two laptops never hand out the same one.
+- **Why not one shared database file.** Syncing a live SQLite file through Drive can corrupt it, even with one
+  editor at a time. One small file per case, replaced whole, avoids that.
+
+**Two versions of a case.** One person works a case at a time, so this should be rare. If a case changed on this
+laptop and in the shared folder since the last sync, or Drive kept two copies (`case (1).json`), Valor stops
+saving and loading that case and pauses changes to it. The case page shows the versions with when each last
+changed; keep one. The others move to the case's `history/` folder, and the audit entries from every version stay
+on the record, so the audit log can show a fork.
 
 ## Excel-first flow (option 2)
 
@@ -193,7 +217,7 @@ Mock files: `python scripts/build_mock_underwriter.py` writes underwriter workbo
 ## Auditability
 
 `valor/store.py` keeps an append-only audit log: SQLite triggers refuse UPDATE and DELETE, and each entry is
-hash-chained to the one before it, so an edit made outside the app is detectable (the Audit trail page shows
+hash-chained to the case's previous entry, so an edit made outside the app is detectable (the Audit trail page shows
 whether the chain verifies). It records:
 
 - input changes: field, source value, old and new value, user, time, rationale;
@@ -292,6 +316,7 @@ valor/report/      findings builder and renderers (HTML, .docx, Markdown)
 valor/transfer.py  underwriter workbook -> valuation workbook (lanes, checks, writing the copy)
 valor/versions.py  workbook versions: read by cell map, change view, final
 valor/profile.py   loan documents -> deal profile with verified citations
+valor/casefiles.py cases in the shared folder: save, load, conflicting versions
 valor/tracker.py   request tracker workbook: file access (lock, Excel check), scope grid, assignment, timing
 valor/service.py   every state change (requests, cases, inputs, runs, recommendations, opinion, challenges, maker-checker)
 valor/ui/          Dash app: app.py (shell, callbacks, file routes), pages/, components.py, charts.py, assets/

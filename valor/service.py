@@ -42,9 +42,10 @@ def get_case(case_id: str) -> dict:
 
 
 def _new_case_id() -> str:
+    """The next free id, claimed by creating the case's folder in the shared case folder."""
+    from valor import casefiles
     year = datetime.now().year
-    n = store.one("SELECT COUNT(*) AS n FROM cases")["n"] + 1
-    return f"VAL-{year}-{n:04d}"
+    return casefiles.reserve_id(f"VAL-{year}-", 1)
 
 
 def create_case(deal_id: str, workflow: str, actor: str) -> str:
@@ -67,6 +68,11 @@ def _touch(case_id: str) -> None:
 
 
 def ensure_editable(case: dict) -> None:
+    from valor import casefiles
+    try:
+        casefiles.ensure_no_conflict(case["id"])
+    except casefiles.CaseConflict as e:
+        raise ReviewError(str(e)) from None
     if case["locked"]:
         raise ReviewError("This case is approved and locked. No further changes are allowed.")
     if case["status"] not in EDITABLE:
@@ -816,3 +822,22 @@ def merge_tracker_conflicts(actor: str) -> dict:
             _set_case_request(cid, new)
     store.audit("tracker", actor, "tracker_conflict_merged", details=total)
     return total
+
+
+# ── shared case folder ──────────────────────────────────────────────
+
+def case_versions(case_id: str) -> list[dict]:
+    from valor import casefiles
+    return casefiles.versions(case_id)
+
+
+def resolve_case_conflict(case_id: str, keep: str, actor: str) -> None:
+    """Keep one version of a case that changed on two laptops. The other versions go to the case's history folder;
+    audit entries from all of them are kept."""
+    from valor import casefiles
+    if not casefiles.conflict(case_id):
+        raise ReviewError("This case has no conflicting versions.")
+    try:
+        casefiles.resolve(case_id, keep, actor)
+    except casefiles.CaseConflict as e:
+        raise ReviewError(str(e)) from None

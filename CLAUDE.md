@@ -11,7 +11,7 @@ SQLite). All data is mock; treat the bank as generic and never add real institut
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                                   # 44 tests; must stay green
+.venv/bin/python -m pytest -q                                   # 48 tests; must stay green
 .venv/bin/python -m valor                                       # app on :8050 (VALOR_PORT to change)
 VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude calls
 .venv/bin/python scripts/seed_demo_cases.py                     # demo cases into var/valor.db
@@ -23,12 +23,13 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 
 - The server does not hot-reload. After changing Python, CSS or JS, restart it, and tell the user to hard-refresh
   (Cmd+Shift+R): an open tab keeps the old JavaScript.
-- To try changes without touching the user's cases, copy `var/valor.db` to a scratch path and run with
-  `VALOR_DB=<copy> VALOR_PORT=<other port>`. Never edit, delete or reseed `var/valor.db` without asking; it
-  holds the user's working cases. The same goes for the tracker workbook (`tracker.path`, or `VALOR_TRACKER`):
-  point `VALOR_TRACKER` at a scratch `.xlsx` when trying changes.
-- Tests run with `VALOR_AGENT_MODE=mock`, a temp DB and a temp tracker workbook (`tests/conftest.py`); they never
-  call Claude.
+- To try changes without touching the user's cases, run with scratch paths for all three stores:
+  `VALOR_DB=<scratch.db> VALOR_CASES=<scratch dir> VALOR_TRACKER=<scratch.xlsx> VALOR_PORT=<other port>`. Never
+  edit, delete or reseed `var/valor.db`, the shared case folder (`storage.cases_dir`) or the tracker workbook
+  (`tracker.path`) without asking; they hold the team's working cases and requests. Scripts save the cases they
+  change to the case folder on exit.
+- Tests run with `VALOR_AGENT_MODE=mock`, a temp DB, a temp case folder and a temp tracker workbook
+  (`tests/conftest.py`); they never call Claude.
 
 ## Invariants (do not break)
 
@@ -39,8 +40,8 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
    `valor/agent/numguard.py`. In the Excel-first flow the officer's final workbook holds the official figures.
 2. **Every state change goes through `valor/service.py`** and writes the audit log (`store.audit`). The UI never
    writes to the database directly.
-3. **The audit log is append-only and hash-chained** (`valor/store.py`). Don't add UPDATE/DELETE paths or
-   change the hash fields.
+3. **The audit log is append-only and hash-chained per case** (`valor/store.py`). Don't add UPDATE/DELETE paths or
+   change the hash fields. Loading a case from the shared folder only adds audit entries.
 4. **Every input change needs a rationale.** Adjustments go through `service.adjust_input`, including those
    applied from agent recommendations and reviewer challenges.
 5. **Maker-checker:** the submitter cannot approve (`review.allow_self_approval: false`). Submitted cases are
@@ -59,6 +60,12 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
    `valor/service.py`. People own the Mapping, Reviewers and Stages tabs; never write them. A request's owner is
    the analyst of its case. While Drive has left a conflicting copy, saves are refused until
    `service.merge_tracker_conflicts` merges it; never delete a copy without merging.
+12. **Cases live in the shared case folder** (`valor/casefiles.py`). The SQLite file is a working copy. A case is
+   saved whole to its `case.json` with an atomic replace after each change, and loaded before each page. Never sync
+   the SQLite file itself. Row ids in case tables come from `store.new_id()` (never AUTOINCREMENT), case ids are
+   claimed by creating the case folder, and saved paths are relative to the shared folder. When a case changed in
+   two places, nothing is saved or loaded for it and edits are refused until a person keeps one version through
+   `service.resolve_case_conflict`; the others go to the case's `history/` folder.
 
 ## Where things go
 
@@ -78,6 +85,7 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 | Workbook versions, change view, final | `valor/versions.py` (reads by `workbook/mapping.yaml`) |
 | Deal profile sections, document reading | `valor/profile.py`; prompt `prompts/deal_profile.md` |
 | Documents and Workbook steps | `valor/ui/pages/option2.py` |
+| Shared case folder: save, load, versions, case ids | `valor/casefiles.py`; `storage.cases_dir` in `config/settings.yaml` |
 | Request tracker: tabs, columns, scope grid, assignment, timing | `valor/tracker.py`; settings under `tracker` in `config/settings.yaml` |
 | Request state changes (intake, sign-off, case link, delivered) | `valor/service.py` (requests section) |
 | Requests pages | `valor/ui/pages/requests.py`; intake callbacks and `rq-*` actions in `valor/ui/app.py` |

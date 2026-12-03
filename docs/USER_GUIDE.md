@@ -28,6 +28,19 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
+### Point Valor at the shared folders
+
+Valor keeps cases and the request tracker in the team's Google Drive, so everyone sees the same work. Install Google
+Drive for desktop, make the team's shared folder available on your laptop, then set two paths in
+`config/settings.yaml` (or the matching environment variables):
+
+| Setting | Variable | Points at |
+|---|---|---|
+| `storage.cases_dir` | `VALOR_CASES` | The shared case folder, one folder per case |
+| `tracker.path` | `VALOR_TRACKER` | The request tracker workbook (`.xlsx`) |
+
+Left blank, both stay in `var/` on your laptop, which is fine for trying Valor out alone.
+
 ### Load demo cases (optional)
 
 ```bash
@@ -65,7 +78,7 @@ To stop it, press `Ctrl+C` in the terminal.
 ### Check it works
 
 ```bash
-.venv/bin/python -m pytest -q                   # expect "44 passed"
+.venv/bin/python -m pytest -q                   # expect "48 passed"
 ```
 
 ---
@@ -259,12 +272,14 @@ opinion, submission, approval and report.
 | "Inputs changed since this run" | Press **Re-run** on the Valuation step. |
 | Can't submit | The Approval checklist names what's missing. |
 | Can't approve | Switch **Acting as** to a reviewer who didn't submit the case. |
-| Start over with fresh demo data | Stop the app, move `var/valor.db` somewhere safe, then run `scripts/seed_demo_cases.py`. |
+| "This case was changed on another laptop as well" | Two people changed the case before Drive synced. At the top of the case, keep one version. The other is saved in the case's `history/` folder. |
+| A case made on another laptop does not show | Check that Drive has finished syncing, and that both laptops point `storage.cases_dir` at the same folder. Then reload the page. |
+| Start over with fresh demo data | Stop the app, move `var/valor.db` and `var/cases/` somewhere safe, then run `scripts/seed_demo_cases.py`. |
 | "The tracker is open in Excel" | Close the workbook in Excel (on every laptop that has it open), then try again. |
 | "Someone else is saving the tracker" | Wait a few seconds and try again. A lock file left behind by a crash clears itself after two minutes. |
 | "Google Drive left a conflicting copy of the tracker" | Press **Merge it** on the Requests page. |
 | A request stays In valuation after its case was approved | Press **Sync with cases** on the Requests page. |
-| Experiment without touching your cases | `cp var/valor.db /tmp/play.db` then `VALOR_DB=/tmp/play.db VALOR_PORT=8071 .venv/bin/python -m valor`. Add `VALOR_TRACKER=/tmp/play.xlsx` to leave the tracker alone too. |
+| Experiment without touching your cases | `VALOR_DB=/tmp/play.db VALOR_CASES=/tmp/play-cases VALOR_TRACKER=/tmp/play.xlsx VALOR_PORT=8071 .venv/bin/python -m valor`, then seed demo data into those paths. Never point experiments at the shared folder. |
 
 ---
 
