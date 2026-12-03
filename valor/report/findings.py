@@ -104,14 +104,6 @@ def build(case_id: str, actor: str) -> dict:
                "projection": [{k: (money(v) if k != "year" else v) for k, v in row.items()} for row in dd["projection"]]}
 
     # ── second-line review content ──
-    e = res.get("earnings") or {}
-    earnings = None
-    if e:
-        earnings = {"reported": money(e["reported"]), "management_adjusted": money(e["management_adjusted"]),
-                    "normalized": money(e["normalized"]), "accepted": money(e["accepted"]), "claimed": money(e["claimed"]),
-                    "rows": [{"description": r["description"], "category": r["category"].replace("_", " "), "support": r["support"],
-                              "amount": money(r["amount"]), "accepted_pct": pct(r["accepted_pct"]), "accepted": money(r["accepted"])}
-                             for r in e["rows"]]}
     comparison = [{"assumption": r["assumption"], "first_line": fmt(r["first_line"], r["unit"]),
                    "second_line": fmt(r["second_line"], r["unit"]),
                    "delta": (f"{r['delta'] * 100:+.2f}pt" if r["delta_kind"] == "pt" else pct(r["delta"], signed=True))
@@ -154,8 +146,9 @@ def build(case_id: str, actor: str) -> dict:
         "results": results, "conclusion": concl, "key_inputs": key_inputs, "adjustments": adjustments,
         "recommendations": recs, "approvals": approvals, "waterfall": waterfall, "dcf": dcf,
         "checks": run["checks"], "summary_line": summary_line,
-        "opinion": opinion, "earnings": earnings, "comparison": comparison, "downside": downside, "reserve": reserve,
+        "opinion": opinion, "comparison": comparison, "downside": downside, "reserve": reserve,
         "policy_tests": tests,
+        "deal_profile": _profile(case_id), "workbook": _workbook(case_id),
         "run": {"id": run["id"], "ts": run["ts"][:16].replace("T", " "), "inputs_hash": run["inputs_hash"],
                 "engine": run["engine_versions"]},
         "audit": {"entries": len(trail), "chain_ok": chain["ok"], "chain_head": chain.get("head", "")},
@@ -163,3 +156,29 @@ def build(case_id: str, actor: str) -> dict:
     f["findings_hash"] = hashlib.sha256(json.dumps({k: f[k] for k in ("deal", "results", "conclusion", "key_inputs",
                                                                        "adjustments")}, sort_keys=True).encode()).hexdigest()[:16]
     return f
+
+
+def _profile(case_id: str) -> list[dict] | None:
+    """Deal profile sections for the memo; every point keeps its citation."""
+    from valor import profile
+    p = profile.current(case_id)
+    if not p:
+        return None
+    return [{"name": name, "points": [{"text": x["text"], "source": f"{x['doc']}, {x['loc']}"}
+                                      for x in p["sections"][key]["points"]]}
+            for key, name, _ in profile.SECTIONS]
+
+
+def _workbook(case_id: str) -> dict | None:
+    """Which version of the officer's workbook the case rests on."""
+    from valor import versions
+    v = versions.final(case_id)
+    if not v:
+        return None
+    o = v["outputs"]
+    from valor.fmt import money
+    return {"version": v["n"], "file": v["filename"], "note": v["note"], "sha256": v["sha256"][:16],
+            "uploaded": v["ts"][:10], "by": v["actor"], "n_versions": len(versions.list_versions(case_id)),
+            "mid": o.get("conclusion.mid"), "low": o.get("conclusion.low"), "high": o.get("conclusion.high"),
+            "range_text": (f"{money(o['conclusion.mid'])} (range {money(o.get('conclusion.low'))} to {money(o.get('conclusion.high'))})"
+                           if o.get("conclusion.mid") is not None else None)}

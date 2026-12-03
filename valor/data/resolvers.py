@@ -38,14 +38,12 @@ class PullContext:
         self.txns_distressed = src.precedents(self.sector, distressed=True)
         self.recovery = src.recovery_rates()
         self.first_line = src.first_line(deal_id)
-        self.addbacks = src.ebitda_adjustments(bid)
 
     def tables(self) -> dict[str, pd.DataFrame]:
         return {"financials": self.fin, "projections": self.proj, "assets": self.assets,
                 "capital_structure": self.capital, "rates": self.rates, "trading_comps": self.comps,
                 "precedent_transactions": self.txns, "distressed_transactions": self.txns_distressed,
-                "recovery_rates": self.recovery,
-                "ebitda_adjustments": self.addbacks}
+                "recovery_rates": self.recovery}
 
 
 STATS = {"p25": lambda s: s.quantile(0.25), "median": lambda s: s.median(), "p75": lambda s: s.quantile(0.75),

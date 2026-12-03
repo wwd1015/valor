@@ -24,7 +24,7 @@ def main():
     for r in service.recommendations(c1):
         service.decide_recommendation(r["id"], "reject", "a.chen", note="Noted; addressed in the memo commentary.")
     service.set_opinion(c1, "a.chen", "concur_with_exceptions",
-                        "Recovery supports a reserve, but the first line's estimate leans on add-backs above the policy cap.",
+                        "Recovery supports a reserve, but the first line's estimate uses a higher EBITDA than the LTM figure.",
                         ["Exclude the expected customer re-win from recovery EBITDA", "Obtain a fresh inventory appraisal"])
     service.submit(c1, "a.chen", "Recovery view below first line; inventory haircut applied.")
     service.approve(c1, "m.reyes", "Agree with the recovery estimate.")

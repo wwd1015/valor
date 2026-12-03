@@ -14,9 +14,6 @@ Case {{ deal.case_id }} · {{ workflow.name }} · {{ deal.facility }} · Status 
 
 First line {{ conclusion.first_line_value }} · variance **{{ conclusion.vs_first_line }}**{% if conclusion.measure == "enterprise_value" %} · LTV {{ conclusion.ltv }} · coverage {{ conclusion.coverage }}{% else %} · recovery {{ conclusion.recovery_pct }} of exposure{% endif %}{% if reserve %} · reserve {{ reserve.reserve_mid }} ({{ reserve.reserve_pct }}){% endif %} · status {{ conclusion.rag }}
 
-{% if earnings %}Normalized EBITDA {{ earnings.normalized }} vs management-adjusted {{ earnings.management_adjusted }}.
-
-{% endif %}
 **Adjustments ({{ adjustments | length }})**
 
 {% for a in adjustments %}

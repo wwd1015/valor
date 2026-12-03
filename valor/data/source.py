@@ -51,8 +51,6 @@ class DataSource(ABC):
             return {}
         return {k: (None if pd.isna(v) else v) for k, v in rows.iloc[0].to_dict().items()}
 
-    def ebitda_adjustments(self, borrower_id: str) -> pd.DataFrame:
-        return self.table("ebitda_adjustments", borrower_id=borrower_id)
 
     def rates(self) -> pd.DataFrame:
         return self.table("mkt_rates")

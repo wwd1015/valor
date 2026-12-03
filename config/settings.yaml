@@ -31,14 +31,6 @@ agent:
 
 # Credit policy assumptions (PLACEHOLDERS: replace with the bank's policy).
 policy:
-  # Default share of each management add-back the second line accepts, by category.
-  addback_acceptance:
-    restructuring: 1.0     # one-time, QoE-verified costs
-    non_cash: 1.0          # e.g. stock-based compensation
-    owner_related: 1.0     # sponsor fees that fall away
-    pro_forma: 0.5         # run-rate savings / pricing not yet in results
-    synergies: 0.0         # expected acquisition synergies
-  addback_cap: 0.20        # accepted add-backs above 20% of reported EBITDA are flagged
   max_ltv: 0.60            # debt through the bank / enterprise value, base case
   max_ltv_downside: 0.75   # same, downside case
   min_coverage: 1.5        # (EV - senior debt) / bank commitment, base case

@@ -1,5 +1,5 @@
 """Valuation engine entry point: run the methods a workflow requires, reconcile them, and add the
-second-line review analytics (earnings bridge, downside, reserve, policy, first-line comparison)."""
+second-line review analytics (downside, reserve, policy, first-line comparison)."""
 
 from __future__ import annotations
 
@@ -64,8 +64,7 @@ def run_valuation(template: dict, values: dict, claims: list[dict], variance_fla
                   extras: dict | None = None, policy: dict | None = None) -> dict:
     extras = extras or {}
     policy = policy or {"rag_green": 0.05, "rag_amber": 0.15, "max_ltv": 0.6, "max_ltv_downside": 0.75, "min_coverage": 1.5}
-    bridge = review.earnings_bridge(values, extras.get("addbacks", []))
-    eff = review.effective_values(values, bridge)
+    eff = review.effective_values(values)
     results = run_methods(template, eff, claims)
     conclusion = reconcile(template, eff, results, variance_flag)
     conclusion["rag"] = review.rag(conclusion["vs_first_line"], policy)
@@ -81,6 +80,6 @@ def run_valuation(template: dict, values: dict, claims: list[dict], variance_fla
     res_reserve = review.reserve(conclusion, eff) if template["conclusion"] == "bank_recovery" else None
     tests = review.policy_tests(conclusion, downside, policy)
     method_map = {r.method: r.to_dict() for r in results}
-    comparison = review.first_line_comparison(extras.get("first_line", {}), eff, bridge, method_map, conclusion, policy)
-    return {"methods": [r.to_dict() for r in results], "conclusion": conclusion, "earnings": bridge,
+    comparison = review.first_line_comparison(extras.get("first_line", {}), eff, method_map, conclusion, policy)
+    return {"methods": [r.to_dict() for r in results], "conclusion": conclusion,
             "downside": downside, "reserve": res_reserve, "policy_tests": tests, "first_line_comparison": comparison}

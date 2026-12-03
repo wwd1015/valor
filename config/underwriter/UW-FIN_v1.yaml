@@ -1,0 +1,73 @@
+# Cell map for the underwriter's workbook, template UW-FIN, version v1. PLACEHOLDER: built for the mock
+# underwriter file (scripts/build_mock_underwriter.py). Write one file like this per template version in use.
+#
+# Each source field says where the value should be (sheet, cell) and what the row is called (label, plus
+# other names it may go by). If the cell holds a number and its row label matches, the value is copied by
+# rule (mapped lane). If not, Valor looks for the label elsewhere on the sheet and Claude proposes a cell
+# (proposed lane); the value is still read from the workbook, never written by the model. A required field
+# that cannot be found stops the transfer (blocked lane).
+template: UW-FIN
+version: v1
+identify:            # how Valor recognizes this template version
+  template_cell: Cover!C2
+  version_cell: Cover!C3
+  borrower_cell: Cover!C4
+  units_cell: Cover!C5
+  units_expected: USD thousands
+label_column: A
+
+fields:
+  revenue:       {sheet: Financials, cell: E6,  label: Total revenue, aliases: [Revenue, Net sales, Net revenue, Sales], required: true}
+  ebitda:        {sheet: Financials, cell: E10, label: EBITDA, aliases: [Adjusted EBITDA, Reported EBITDA], required: true}
+  d_and_a:       {sheet: Financials, cell: E11, label: Depreciation and amortization, aliases: [D&A, Depreciation & amortization], required: true}
+  capex:         {sheet: Financials, cell: E14, label: Capital expenditures, aliases: [Capex, CapEx, Capital spending], required: true}
+  tax_rate:      {sheet: Financials, cell: E16, label: Effective tax rate, aliases: [Tax rate, Cash tax rate], required: false}
+  g_y1: {sheet: Projections, cell: B4, label: Revenue growth, aliases: [Sales growth], required: true}
+  g_y2: {sheet: Projections, cell: C4, label: Revenue growth, aliases: [Sales growth], required: true}
+  g_y3: {sheet: Projections, cell: D4, label: Revenue growth, aliases: [Sales growth], required: true}
+  g_y4: {sheet: Projections, cell: E4, label: Revenue growth, aliases: [Sales growth], required: true}
+  g_y5: {sheet: Projections, cell: F4, label: Revenue growth, aliases: [Sales growth], required: true}
+  m_y1: {sheet: Projections, cell: B5, label: EBITDA margin, aliases: [Adjusted EBITDA margin], required: true}
+  m_y2: {sheet: Projections, cell: C5, label: EBITDA margin, aliases: [Adjusted EBITDA margin], required: true}
+  m_y3: {sheet: Projections, cell: D5, label: EBITDA margin, aliases: [Adjusted EBITDA margin], required: true}
+  m_y4: {sheet: Projections, cell: E5, label: EBITDA margin, aliases: [Adjusted EBITDA margin], required: true}
+  m_y5: {sheet: Projections, cell: F5, label: EBITDA margin, aliases: [Adjusted EBITDA margin], required: true}
+  cash:          {sheet: Balance sheet, cell: B4, label: Cash, aliases: [Cash and equivalents], required: false}
+  receivables:   {sheet: Balance sheet, cell: B5, label: Accounts receivable, aliases: [Receivables, Trade receivables], required: false}
+  inventory:     {sheet: Balance sheet, cell: B6, label: Inventory, aliases: [Inventories], required: false}
+  ppe:           {sheet: Balance sheet, cell: B7, label: Property, plant and equipment, aliases: [PP&E, Fixed assets], required: false}
+  intangibles:   {sheet: Balance sheet, cell: B8, label: Intangible assets, aliases: [Intangibles, Goodwill and intangibles], required: false}
+  other_assets:  {sheet: Balance sheet, cell: B9, label: Other assets, aliases: [Other], required: false}
+
+# Valuation workbook inputs (keys in workbook/mapping.yaml) and how each comes from the fields above.
+# scale: thousands -> USD millions. ratio: a / b. copy: as is.
+targets:
+  performing:
+    revenue_ltm:    {from: revenue, scale: 0.001}
+    ebitda_ltm:     {from: ebitda, scale: 0.001}
+    da_pct_rev:     {ratio: [d_and_a, revenue]}
+    capex_pct_rev:  {ratio: [capex, revenue]}
+    tax_rate:       {from: tax_rate}
+    g_y1: {from: g_y1}
+    g_y2: {from: g_y2}
+    g_y3: {from: g_y3}
+    g_y4: {from: g_y4}
+    g_y5: {from: g_y5}
+    m_y1: {from: m_y1}
+    m_y2: {from: m_y2}
+    m_y3: {from: m_y3}
+    m_y4: {from: m_y4}
+    m_y5: {from: m_y5}
+  troubled:
+    ebitda_normalized: {from: ebitda, scale: 0.001}
+    book_cash:        {from: cash, scale: 0.001}
+    book_ar:          {from: receivables, scale: 0.001}
+    book_inventory:   {from: inventory, scale: 0.001}
+    book_ppe:         {from: ppe, scale: 0.001}
+    book_intangibles: {from: intangibles, scale: 0.001}
+    book_other:       {from: other_assets, scale: 0.001}
+
+# Fields each workflow needs (a required field missing for this workflow blocks the transfer).
+needs:
+  performing: [revenue, ebitda, d_and_a, capex, tax_rate, g_y1, g_y2, g_y3, g_y4, g_y5, m_y1, m_y2, m_y3, m_y4, m_y5]
+  troubled: [ebitda, cash, receivables, inventory, ppe, intangibles, other_assets]

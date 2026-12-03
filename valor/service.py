@@ -84,18 +84,7 @@ def pull_data(case_id: str, actor: str) -> dict:
     existing = {r["key"]: r for r in store.rows("SELECT * FROM case_inputs WHERE case_id = ?", (case_id,))}
     specs, ord_ = [], 0
     claims = []
-    addbacks = []
-    acceptance = settings()["policy"]["addback_acceptance"]
     for g in t["input_groups"]:
-        if g.get("dynamic") == "ebitda_adjustments":
-            for row in ctx.addbacks.itertuples():
-                addbacks.append({"adj_id": row.adj_id, "description": row.description, "category": row.category,
-                                 "amount": float(row.amount_musd), "support": row.support})
-                specs.append({"key": f"addback.{row.adj_id}", "label": f"{row.description} ({row.amount_musd:.1f})",
-                              "unit": "pct", "group": g["id"], "used_by": ["earnings"],
-                              "resolved": (float(acceptance.get(row.category, 0.0)),
-                                           f"Policy default for {row.category.replace('_', ' ')} · {row.support}")})
-            continue
         if g.get("dynamic") == "capital_structure":
             for row in ctx.capital.itertuples():
                 claims.append({"claim_id": row.claim_id, "claim_class": row.claim_class, "priority": int(row.priority),
@@ -127,7 +116,7 @@ def pull_data(case_id: str, actor: str) -> dict:
         for name, df in ctx.tables().items():
             c.execute("INSERT OR REPLACE INTO pulled_tables (case_id, name, data) VALUES (?,?,?)",
                       (case_id, name, df.to_json(orient="records")))
-        extras = {"addbacks": addbacks, "first_line": {k: v for k, v in ctx.first_line.items()}}
+        extras = {"first_line": {k: v for k, v in ctx.first_line.items()}}
         c.execute("UPDATE cases SET data_pulled_at = ?, data_source = ?, claims = ?, extras = ?, updated_at = ? WHERE id = ?",
                   (store.now(), src.label, json.dumps(claims), json.dumps(extras, default=str), store.now(), case_id))
     store.audit(case_id, actor, "data_pulled", details={
@@ -179,7 +168,7 @@ def adjust_input(case_id: str, key: str, new_value: float, rationale: str, actor
 
 def adjustments(case_id: str) -> list[dict]:
     """Net adjustments: every input whose value differs from source, with its latest rationale."""
-    trail = [e for e in store.audit_trail(case_id) if e["event"] in ("input_adjusted", "recommendation_applied")]
+    trail = [e for e in store.audit_trail(case_id) if e["event"] in ("input_adjusted", "recommendation_applied", "workbook_applied")]
     last = {}
     for e in trail:
         last[e["field"]] = e
@@ -405,11 +394,11 @@ def draft_opinion(case_id: str, actor: str) -> dict:
 
 # ── what-if and reviewer challenges ──────────────────────────────────
 
-def _summary(t: dict, res: dict, checks_high: int = 0) -> dict:
+def _summary(t: dict, res: dict, values: dict, checks_high: int = 0) -> dict:
     from valor.engine.review import suggested_verdict as sv
     c = res["conclusion"]
     out = {"measure": c["measure"], "low": c["low"], "mid": c["mid"], "high": c["high"], "vs_first_line": c.get("vs_first_line"),
-           "rag": c.get("rag"), "normalized_ebitda": (res.get("earnings") or {}).get("normalized")}
+           "rag": c.get("rag"), "ebitda": values.get("ebitda_ltm")}
     if c["measure"] == "enterprise_value":
         out.update(ltv=c.get("ltv_mid"), coverage=c.get("coverage_mid"),
                    downside=(res.get("downside") or {}).get("mid"), downside_ltv=(res.get("downside") or {}).get("ltv_mid"))
@@ -435,7 +424,7 @@ def what_if(case_id: str, overrides: dict[str, float]) -> dict:
     base = engine_run(t, values, case["claims"], cfg["review"]["first_line_variance_flag"], extras=case["extras"], policy=cfg["policy"])
     alt = engine_run(t, {**values, **overrides}, case["claims"], cfg["review"]["first_line_variance_flag"],
                      extras=case["extras"], policy=cfg["policy"])
-    return {"base": _summary(t, base), "what_if": _summary(t, alt), "overrides": overrides}
+    return {"base": _summary(t, base, values), "what_if": _summary(t, alt, {**values, **overrides}), "overrides": overrides}
 
 
 def challenges(case_id: str) -> list[dict]:

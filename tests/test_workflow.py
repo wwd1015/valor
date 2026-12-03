@@ -133,17 +133,17 @@ def test_gmail_link_never_sends():
     assert url.startswith("https://mail.google.com/mail/?view=cm") and "send" not in url
 
 
-def test_earnings_bridge_normalizes_ebitda_and_flows_into_multiples():
+def test_ebitda_assumption_is_used_as_is_by_the_multiples():
     cid = _case()
     run = service.run_valuation(cid, "a.chen")["results"]
-    e = run["earnings"]
-    assert e["management_adjusted"] > e["normalized"] > e["reported"]   # synergies excluded, pro forma halved
+    assert "earnings" not in run                                          # no separate earnings bridge
+    ebitda = service.input_values(cid)["ebitda_ltm"]
     comps = next(m for m in run["methods"] if m["method"] == "trading_comps")
-    assert comps["details"]["ebitda"] == pytest.approx(e["normalized"])
-    service.adjust_input(cid, "addback.A4", 1.0, "Synergies contracted and already in run-rate.", "a.chen")
+    assert comps["details"]["ebitda"] == pytest.approx(ebitda)
+    service.adjust_input(cid, "ebitda_ltm", ebitda - 5.0, "Exclude a one-time gain the officer did not normalize.", "a.chen")
     run2 = service.run_valuation(cid, "a.chen")["results"]
-    assert run2["earnings"]["normalized"] == pytest.approx(e["normalized"] + 5.0)
-    assert any(c["id"] == "syn_A4" for c in service.latest_run(cid)["checks"])
+    comps2 = next(m for m in run2["methods"] if m["method"] == "trading_comps")
+    assert comps2["details"]["ebitda"] == pytest.approx(ebitda - 5.0) and run2["conclusion"]["mid"] < run["conclusion"]["mid"]
 
 
 def test_downside_policy_and_first_line_comparison():
@@ -161,7 +161,6 @@ def test_troubled_reserve_is_exposure_less_pv_of_recovery():
     rv, c = r["reserve"], r["conclusion"]
     assert rv["pv_mid"] == pytest.approx(c["mid"] / 1.11 ** 1.5, abs=0.01)
     assert rv["reserve_mid"] == pytest.approx(c["bank_exposure"] - rv["pv_mid"], abs=0.01)
-    assert any(x["id"] == "addback_cap" for x in service.latest_run(cid)["checks"])
 
 
 def test_agent_drafts_opinion_but_analyst_decides():
@@ -179,7 +178,7 @@ def test_what_if_does_not_touch_the_case_of_record():
     service.run_valuation(cid, "a.chen")
     before = service.input_values(cid)
     trail = len(store.audit_trail(cid))
-    w = service.what_if(cid, {"addback.A2": 0.0, "erp": 0.065})
+    w = service.what_if(cid, {"comps_mid": 7.0, "erp": 0.065})
     assert w["what_if"]["mid"] < w["base"]["mid"]
     assert service.input_values(cid) == before and len(store.audit_trail(cid)) == trail
 
@@ -191,21 +190,21 @@ def test_reviewer_challenge_round_trip():
     service.submit(cid, "a.chen", "")
     with pytest.raises(service.ReviewError):
         service.send_back_with_challenges(cid, "a.chen", {"erp": 0.065}, "Use the house ERP.")   # maker cannot challenge
-    n = service.send_back_with_challenges(cid, "m.reyes", {"erp": 0.065, "addback.A2": 0.0}, "Use house ERP; no run-rate pricing credit.")
+    n = service.send_back_with_challenges(cid, "m.reyes", {"erp": 0.065, "comps_mid": 7.0}, "Use house ERP and a lower peer multiple.")
     assert n == 2 and service.get_case(cid)["status"] == "returned"
     chs = service.challenges(cid)
-    assert {c["field"] for c in chs} == {"erp", "addback.A2"} and chs[0]["impact"]["what_if"]["mid"] < chs[0]["impact"]["base"]["mid"]
+    assert {c["field"] for c in chs} == {"erp", "comps_mid"} and chs[0]["impact"]["what_if"]["mid"] < chs[0]["impact"]["base"]["mid"]
     service.run_valuation(cid, "a.chen")
     _opine(cid)
     with pytest.raises(service.ReviewError, match="challenge"):
         service.submit(cid, "a.chen", "")
     erp = next(c for c in chs if c["field"] == "erp")
-    addback = next(c for c in chs if c["field"] == "addback.A2")
+    comps = next(c for c in chs if c["field"] == "comps_mid")
     service.resolve_challenge(erp["id"], "accept", "a.chen")
     assert service.input_values(cid)["erp"] == 0.065
     with pytest.raises(service.ReviewError):
-        service.resolve_challenge(addback["id"], "decline", "a.chen", "")                   # response required
-    service.resolve_challenge(addback["id"], "decline", "a.chen", "Price rises are contracted from January.")
+        service.resolve_challenge(comps["id"], "decline", "a.chen", "")                   # response required
+    service.resolve_challenge(comps["id"], "decline", "a.chen", "The peer set already reflects the borrower's scale.")
     service.run_valuation(cid, "a.chen")
     _opine(cid)
     service.submit(cid, "a.chen", "Challenges answered.")

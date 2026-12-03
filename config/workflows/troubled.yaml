@@ -19,7 +19,7 @@ methods:
     weight_input: w_distressed
 conclusion: bank_recovery
 headline_metrics: [bank_recovery, recovery_pct, reserve, vs_first_line]
-steps: [scope, earnings, assumptions, valuation, challenge, opinion, approval, deliver]
+steps: [scope, documents, workbook, assumptions, valuation, challenge, opinion, approval, deliver]
 you_provide:
   - Deal and borrower selection (data pulls automatically from Snowflake)
   - Review of asset values, recovery rates and the claims stack, with a rationale for each change
@@ -30,18 +30,14 @@ you_get:
   - Recovery estimate for the bank's position, discounted to present value
   - The implied specific reserve, and a formal opinion on the first line's estimate
   - Recovery memo with an adjustments table and full audit trail
-report_sections: [opinion, deal_summary, earnings, first_line_comparison, results, waterfall, reserve, adjustments, risks, approvals]
+report_sections: [opinion, deal_summary, first_line_comparison, results, waterfall, reserve, adjustments, risks, approvals]
 
 input_groups:
   - id: operating
     label: Operating base (last fiscal year)
     inputs:
-      - {key: ebitda_ltm, label: "Reported EBITDA, LTM", unit: musd, source: "fin:ebitda", used_by: [earnings]}
+      - {key: ebitda_ltm, label: "EBITDA, LTM", unit: musd, source: "fin:ebitda", used_by: [distressed_gc]}
 
-  - id: ebitda_adjustments
-    label: EBITDA add-backs accepted
-    note: Share of each management add-back the second line accepts. Normalized EBITDA drives the distressed value.
-    dynamic: ebitda_adjustments
 
   - id: distressed
     label: Distressed going concern

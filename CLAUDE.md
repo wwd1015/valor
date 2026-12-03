@@ -11,7 +11,7 @@ SQLite). All data is mock; treat the bank as generic and never add real institut
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                                   # 28 tests; must stay green
+.venv/bin/python -m pytest -q                                   # 36 tests; must stay green
 .venv/bin/python -m valor                                       # app on :8050 (VALOR_PORT to change)
 VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude calls
 .venv/bin/python scripts/seed_demo_cases.py                     # demo cases into var/valor.db
@@ -29,9 +29,11 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 
 ## Invariants (do not break)
 
-1. **Numbers come only from the deterministic engine** (`valor/engine/`). Claude may propose *input* values
-   (a person accepts them) and write prose. Never let model output become a valuation figure. Model prose
-   goes through `valor/agent/numguard.py`.
+1. **Numbers come only from deterministic code**: the engine (`valor/engine/`) or a rule-based read of a
+   workbook by its cell map (`valor/transfer.py`, `valor/versions.py`). Claude may propose *input* values or
+   choose which cell holds a figure (the value is then read from that cell, and a person confirms), and it
+   writes prose. Never let model output become a valuation figure. Model prose goes through
+   `valor/agent/numguard.py`. In the Excel-first flow the officer's final workbook holds the official figures.
 2. **Every state change goes through `valor/service.py`** and writes the audit log (`store.audit`). The UI never
    writes to the database directly.
 3. **The audit log is append-only and hash-chained** (`valor/store.py`). Don't add UPDATE/DELETE paths or
@@ -45,6 +47,10 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 7. **Claude is reached only via `claude -p`** in `valor/agent/runner.py` (empty cwd, no tools, JSON schema).
    Never call Bedrock or any API directly. Every task needs a deterministic `mock` fallback.
 8. **Never send email.** Sharing is a Gmail compose link or an Apps Script *draft*.
+9. **Profile points are verified.** `profile.verify` keeps a deal profile point only if its quote is found at
+   its cited document and place. A section with no kept point says "Not found"; never fill it.
+10. **The transfer never guesses a layout.** An underwriter template version without a map in
+   `config/underwriter/` is refused, and nothing is written while a proposal is open or a check blocks.
 
 ## Where things go
 
@@ -54,11 +60,17 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 | New workflow | A new YAML in `config/workflows/` |
 | Policy limits, thresholds | `config/settings.yaml` (`policy`, `review`); rule checks in `valor/engine/checks.py` |
 | New valuation method | A module in `valor/engine/`, registered in `config/engine.yaml`, mapped in `workbook/mapping.yaml`, with parity coverage |
-| Review analytics (earnings bridge, downside, reserve, policy tests, first-line comparison, suggested verdict) | `valor/engine/review.py` |
+| Review analytics (downside, reserve, policy tests, first-line comparison, suggested verdict) | `valor/engine/review.py` |
 | New agent task | Function in `valor/agent/tasks.py` (schema + mock), prompt in `prompts/<task>.md` |
 | New data table | `config/data_sources.yaml`, `data/mock/<name>.csv` (via `scripts/seed_mock_data.py`), accessor on `DataSource` |
 | Memo content | `valor/report/findings.py` (data) and `templates/reports/*.md.j2` (layout) |
 | UI | `valor/ui/pages/case.py` (case steps), `cases.py` (home, new case), `engine.py`; callbacks in `valor/ui/app.py` |
+| Underwriter template version | A cell map in `config/underwriter/<template>_<version>.yaml` (fields, aliases, targets) |
+| Transfer lanes and checks | `valor/transfer.py`; the cell-picking task is `transfer_proposals` in `valor/agent/tasks.py` |
+| Workbook versions, change view, final | `valor/versions.py` (reads by `workbook/mapping.yaml`) |
+| Deal profile sections, document reading | `valor/profile.py`; prompt `prompts/deal_profile.md` |
+| Documents and Workbook steps | `valor/ui/pages/option2.py` |
+| Mock underwriter files and loan documents | `scripts/build_mock_underwriter.py` -> `data/mock/underwriter/`, `data/mock/loan_docs/` |
 
 ## UI conventions
 
