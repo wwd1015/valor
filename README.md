@@ -61,12 +61,11 @@ Dash UI (valor/ui)  ──►  services (valor/service.py)  ──►  SQLite (c
 - **Workflows are config.** `config/workflows/performing.yaml` and `troubled.yaml` define the inputs
   (with their Snowflake source), methods, weights, steps and memo sections. A new workflow is a new
   YAML file; no code change.
-- **Policy is config.** Add-back acceptance defaults, the add-back cap, LTV and coverage limits and the
-  traffic-light bands are under `policy` in `config/settings.yaml`. All are placeholders.
+- **Policy is config.** LTV and coverage limits and the traffic-light bands are under `policy` in `config/settings.yaml`. All are placeholders.
 
 ## The review flow
 
-Each case moves through ten steps, with the audit trail alongside. Steps 2 and 3 are the Excel-first flow
+Each case moves through nine steps, with the audit trail alongside. Steps 2 and 3 are the Excel-first flow
 (see below): officers keep working in their own workbook, and Valor handles what happens around it.
 
 1. **Scope**: the review trigger and due date, the exposure, the first line's valuation package
@@ -77,24 +76,21 @@ Each case moves through ten steps, with the audit trail alongside. Steps 2 and 3
    Every point cites its document and place.
 3. **Workbook**: upload the underwriter's workbook; Valor fills a copy of the valuation workbook; then upload
    each version you save in Excel and mark one final.
-4. **Earnings**: the EBITDA bridge. Management presents adjusted EBITDA with add-backs; the second line
-   accepts each in whole or part (defaults: synergies 0%, pro forma 50%, one-time/QoE-verified 100%).
-   Normalized EBITDA drives every multiple. Accepted add-backs above 20% of reported EBITDA are flagged.
-5. **Assumptions**: your changes pinned at the top, then a workbench of every input by group. Each input
+4. **Assumptions**: your changes pinned at the top, then a workbench of every input by group. Each input
    shows its source, and five-year projections are shown as a Y1–Y5 grid. Every change needs a rationale.
-6. **Valuation**: headline numbers; how the value is built (football field, method cards that expand into
+5. **Valuation**: headline numbers; how the value is built (football field, method cards that expand into
    their workings); what it means for the loan (downside case and policy tests with headroom for
    performing deals; PV of recovery, specific reserve and claims stack for troubled ones); agent commentary
    (written automatically after each run) beside the review checks; and a **What-if** sandbox.
-7. **Challenge**: first line vs second line, assumption by assumption, with a traffic light per row;
+6. **Challenge**: first line vs second line, assumption by assumption, with a traffic light per row;
    reviewer challenges to answer; agent recommendations to accept, edit or reject.
-8. **Opinion**: Concur / Concur with exceptions / Do not concur, with rationale, conditions, top risks and
+7. **Opinion**: Concur / Concur with exceptions / Do not concur, with rationale, conditions, top risks and
    questions for the first line. Rules suggest a verdict (traffic light on variance: green ≤ 5%,
    amber ≤ 15%, red > 15%; policy tests; high-severity checks). The agent can draft it; the analyst decides.
-9. **Approval**: maker-checker. Submitting needs a current valuation, decided recommendations, answered
+8. **Approval**: maker-checker. Submitting needs a current valuation, decided recommendations, answered
    challenges and an opinion on the latest run. A different person with the reviewer role approves (which
    locks the case) or sends it back.
-10. **Deliver**: the memo (opinion first) in any template, as HTML (print to PDF), .docx and Markdown, plus
+9. **Deliver**: the memo (opinion first) in any template, as HTML (print to PDF), .docx and Markdown, plus
    a prefilled Gmail compose link. Valor never sends email.
 
 **Reviewer challenges.** While a case is in review its inputs are frozen. The reviewer uses What-if to
@@ -132,9 +128,10 @@ listed as unread), Word and text. Export Google Docs to PDF or Word first. Claud
 must quote its source; Valor drops any point whose quote is not at the cited place. The challenge, opinion and
 memo read the profile. You can edit or remove any point, with a reason.
 
-**Note.** Valor's engine still runs the Valuation, Challenge and Opinion steps on the carried-in inputs. Its
-figures can differ from the workbook's, because the engine applies Valor's own earnings bridge. A planned check
-will compare the two once the team's real template is stable.
+**Note.** Valor's engine still runs the Valuation, Challenge and Opinion steps on the carried-in inputs. It uses
+the officer's EBITDA as is; there is no separate earnings bridge, since normalizing earnings is part of the
+officer's assessment in the workbook. A planned check will compare the engine with the workbook once the team's
+real template is stable.
 
 Mock files: `python scripts/build_mock_underwriter.py` writes underwriter workbooks (clean and edited) to
 `data/mock/underwriter/` and loan documents to `data/mock/loan_docs/`.
@@ -192,7 +189,7 @@ test run; the Engine page does the same on demand.
 | Snowflake data tool | `valor/data/snowflake_adapter.py` | Implement `_query` with the internal tool; set `data.source: snowflake` |
 | Real table names | `config/data_sources.yaml` | Replace the physical names; keep the logical column names (alias in SQL) |
 | Market data | `data/mock/mkt_*.csv` | Point the `mkt_*` entries at the Bloomberg-fed tables |
-| First-line packages, add-backs | `data/mock/first_line_valuation.csv`, `ebitda_adjustments.csv` | Map to where deal teams record their valuation and adjusted EBITDA |
+| First-line packages | `data/mock/first_line_valuation.csv` | Map to where deal teams record their valuation |
 | Master workbook | `workbook/master_valuation.xlsx`, `workbook/mapping.yaml` | Drop in the real workbook, map its cells, run the translation workflow per method |
 | Valuation methods | `config/engine.yaml` | Point a method at another module with the same `build_inputs` / `run` contract |
 | Input sources and defaults | `config/workflows/*.yaml` | Each input's `source` string; the syntax is at the top of performing.yaml |
@@ -231,7 +228,7 @@ prompts/           system prompt and one prompt per agent task
 templates/reports/ memo templates (Jinja2 + Markdown)
 docs/USER_GUIDE.md setup and usage guide
 valor/data/        DataSource interface, mock, Snowflake adapter stub, input resolvers
-valor/engine/      dcf, comps, precedents, liquidation, distressed, waterfall, review (earnings, downside, reserve,
+valor/engine/      dcf, comps, precedents, liquidation, distressed, waterfall, review (downside, reserve,
                    policy, first-line comparison), checks
 valor/agent/       claude -p runner, tasks, numguard
 valor/excel/       workbook recalculation, parity, translation CLI

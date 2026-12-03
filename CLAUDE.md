@@ -60,7 +60,7 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 | New workflow | A new YAML in `config/workflows/` |
 | Policy limits, thresholds | `config/settings.yaml` (`policy`, `review`); rule checks in `valor/engine/checks.py` |
 | New valuation method | A module in `valor/engine/`, registered in `config/engine.yaml`, mapped in `workbook/mapping.yaml`, with parity coverage |
-| Review analytics (earnings bridge, downside, reserve, policy tests, first-line comparison, suggested verdict) | `valor/engine/review.py` |
+| Review analytics (downside, reserve, policy tests, first-line comparison, suggested verdict) | `valor/engine/review.py` |
 | New agent task | Function in `valor/agent/tasks.py` (schema + mock), prompt in `prompts/<task>.md` |
 | New data table | `config/data_sources.yaml`, `data/mock/<name>.csv` (via `scripts/seed_mock_data.py`), accessor on `DataSource` |
 | Memo content | `valor/report/findings.py` (data) and `templates/reports/*.md.j2` (layout) |

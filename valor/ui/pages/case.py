@@ -23,7 +23,7 @@ from valor.ui.components import (section as _section, checklist, expandable as _
 from valor.workflow import template
 from valor.ui.pages import option2
 
-STEPS = [("scope", "Scope"), ("documents", "Documents"), ("workbook", "Workbook"), ("earnings", "Earnings"), ("assumptions", "Assumptions"), ("valuation", "Valuation"),
+STEPS = [("scope", "Scope"), ("documents", "Documents"), ("workbook", "Workbook"), ("assumptions", "Assumptions"), ("valuation", "Valuation"),
          ("challenge", "Challenge"), ("opinion", "Opinion"), ("approval", "Approval"), ("deliver", "Deliver")]
 ALIASES = {"intake": "scope", "data": "scope", "inputs": "assumptions", "recommendations": "challenge",
            "review": "approval", "report": "deliver", "share": "deliver"}
@@ -66,8 +66,6 @@ def _rail_state(case: dict, step: str, ctx: dict) -> tuple[str, str]:
     pulled = bool(case["data_pulled_at"])
     if step == "scope":
         return ("", "done") if pulled else ("start", "todo")
-    if step == "earnings":
-        return ("", "done") if pulled else ("", "")
     if step == "assumptions":
         return (f"{ctx['n_adj']} adj." if ctx["n_adj"] else "", "done") if pulled else ("", "")
     if step == "valuation":
@@ -112,7 +110,7 @@ def render(case_id: str, step: str, uid: str) -> html.Div:
                           html.Span(str(len(store.audit_trail(case_id))), className="rail-state")],
                          href=f"/case/{case_id}/audit", className="active" if step == "audit" else ""))
 
-    body = {"scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "earnings": _earnings, "assumptions": _assumptions, "valuation": _valuation,
+    body = {"scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "assumptions": _assumptions, "valuation": _valuation,
             "challenge": _challenge, "opinion": _opinion, "approval": _approval, "deliver": _deliver,
             "audit": _audit}.get(step, _scope)(case, t, uid, ctx)
     return html.Div([_band(case, t, ctx), _statusline(case, uid, ctx),
@@ -176,7 +174,7 @@ def _next(label: str, href: str):
 # ── 1 scope ──────────────────────────────────────────────────────────
 
 TABLES = {"financials": ("Financials", "FIN_STATEMENT_ANNUAL"), "projections": ("Projections", "FIN_PROJECTION"),
-          "ebitda_adjustments": ("EBITDA add-backs", "EBITDA_ADJUSTMENTS"), "capital_structure": ("Claims stack", "CAPITAL_STRUCTURE"),
+          "capital_structure": ("Claims stack", "CAPITAL_STRUCTURE"),
           "assets": ("Assets", "BALANCE_SHEET_ASSETS"), "trading_comps": ("Trading comps", "MKT_TRADING_COMPS"),
           "precedent_transactions": ("Precedents", "MKT_PRECEDENT_TRANSACTIONS"),
           "distressed_transactions": ("Distressed deals", "MKT_PRECEDENT_TRANSACTIONS"),
@@ -215,9 +213,9 @@ def _scope(case, t, uid, ctx):
 
 
 USED_TABLES = {
-    "performing": [("Borrower", ["financials", "projections", "ebitda_adjustments", "capital_structure"]),
+    "performing": [("Borrower", ["financials", "projections", "capital_structure"]),
                    ("Market", ["trading_comps", "precedent_transactions", "rates"])],
-    "troubled": [("Borrower", ["financials", "ebitda_adjustments", "assets", "capital_structure"]),
+    "troubled": [("Borrower", ["financials", "assets", "capital_structure"]),
                  ("Market", ["distressed_transactions", "recovery_rates"])],
 }
 HIDE_COLS = ("borrower_id", "sector", "case")
@@ -256,66 +254,11 @@ def _data_viewer(case, t):
     ], className="panel", style={"paddingTop": "16px"})
 
 
-# ── 2 earnings ───────────────────────────────────────────────────────
-
-def _bridge_for(case) -> dict | None:
-    from valor.engine.review import earnings_bridge
-    if not case["data_pulled_at"]:
-        return None
-    return earnings_bridge(service.input_values(case["id"]), case["extras"].get("addbacks", []))
-
-
-def _earnings(case, t, uid, ctx):
-    e = _bridge_for(case)
-    if e is None:
-        return empty_state("Pull the data first", _next("Scope", f"/case/{case['id']}/scope"))
-    editable = _editable(case)
-    haircut = e["management_adjusted"] - e["normalized"]
-    fl = (case["extras"].get("first_line") or {}).get("ebitda_used")
-    cap = settings()["policy"]["addback_cap"]
-    v = service.input_values(case["id"])
-    if t["conclusion"] == "enterprise_value":
-        mult, mult_label = v.get("comps_mid"), "peer median"
-    else:
-        lo, hi = v.get("dist_mult_low"), v.get("dist_mult_high")
-        mult, mult_label = ((lo + hi) / 2 if lo and hi else None), "distressed multiple"
-    effect = f"≈ {money(haircut * mult)} of value at {mult:.1f}x {mult_label}" if mult and haircut else ""
-    stat = kpis([("Reported", money(e["reported"]), "LTM"),
-                 ("Management adjusted", money(e["management_adjusted"]), f"1st line used {money(fl)}" if fl else "all add-backs"),
-                 ("Normalized", money(e["normalized"]), "second line", "accent"),
-                 ("Haircut", money(haircut), effect or ((pct(haircut / e["management_adjusted"]) + " of adjusted")
-                                                         if e["management_adjusted"] else ""), "bad" if haircut > 0 else ""),
-                 ("Add-backs / reported", pct(e["accepted_share_of_reported"]), f"cap {pct(cap)}",
-                  "bad" if (e["accepted_share_of_reported"] or 0) > cap else "")])
-    rows = [html.Div([html.Span("Add-back"), html.Span("Claimed", className="r"), html.Span("Accepted"), html.Span("", className="r"),
-                      html.Span("Counts", className="r")], className="bridge-row head")]
-    for r in e["rows"]:
-        rows.append(html.Div([
-            html.Span([r["description"], " ", badge(r["category"].replace("_", " ")), tip(f"Support: {r['support']}")]),
-            html.Span(money(r["amount"]), className="r"),
-            html.Div(html.Span(style={"width": f"{r['accepted_pct'] * 100:.0f}%"}), className="accept-bar", title=pct(r["accepted_pct"])),
-            html.Span(html.Button(pct(r["accepted_pct"]), id={"type": "adj-open", "key": f"addback.{r['adj_id']}"}, className="btn small")
-                      if editable else pct(r["accepted_pct"]), className="r"),
-            html.Span(money(r["accepted"]), className="r"),
-        ], className="bridge-row"))
-    rows.append(html.Div([html.Span("Normalized EBITDA"), html.Span(money(e["claimed"]), className="r"), html.Span(""), html.Span(""),
-                          html.Span(money(e["normalized"]), className="r")], className="bridge-row total"))
-    return html.Div([
-        step_head("Earnings"),
-        html.P("Decide how much of management's EBITDA add-backs to believe. The result, normalized EBITDA, is the earnings figure "
-               "every multiple is applied to.", className="step-lede"),
-        stat,
-        html.Div([dcc.Graph(figure=charts.earnings_bridge(e), config={"displayModeBar": False})], className="panel", style={"paddingTop": "14px"}),
-        html.Div(rows, className="panel", style={"paddingTop": "6px"}),
-        _next("Assumptions", f"/case/{case['id']}/assumptions"),
-    ])
-
-
 # ── 3 assumptions ────────────────────────────────────────────────────
 
 FEEDS = {"dcf": "DCF", "trading_comps": "Comps", "precedents": "Precedents", "liquidation": "Liquidation",
          "distressed_gc": "Distressed GC", "conclusion": "Conclusion", "downside": "Downside", "reserve": "Reserve",
-         "waterfall": "Waterfall", "earnings": "Earnings"}
+         "waterfall": "Waterfall"}
 SERIES = {"g_y": "Revenue growth", "m_y": "EBITDA margin"}
 
 
@@ -392,14 +335,6 @@ def _assumptions(case, t, uid, ctx):
     # the workbench: one section card per input group
     sections = []
     for g in t["input_groups"]:
-        if g.get("dynamic") == "ebitda_adjustments":
-            n = sum(1 for i in inputs if i["grp"] == g["id"])
-            sections.append(html.Div([html.Div([html.Span(g["label"], className="card-title"),
-                                                html.Span(f" {n} add-backs, reviewed in Earnings", className="muted small")]),
-                                      _next("Earnings", f"/case/{case['id']}/earnings")],
-                                     className="card", style={"display": "flex", "justifyContent": "space-between", "alignItems": "center",
-                                                              "marginBottom": "20px"}))
-            continue
         rows = [i for i in inputs if i["grp"] == g["id"]]
         if not rows:
             continue
@@ -717,7 +652,7 @@ def whatif_result(case_id: str, overrides: dict) -> tuple:
         if abs(d) < 1e-9:
             return "—"
         return pct(d, signed=True).replace("%", "pt") if kind == "pt" else (f"{d:+.2f}x" if kind == "x" else f"{d:+,.1f}")
-    lines = [("Normalized EBITDA", money(b["normalized_ebitda"]), money(a["normalized_ebitda"]), delta(b["normalized_ebitda"], a["normalized_ebitda"])),
+    lines = [("EBITDA", money(b["ebitda"]), money(a["ebitda"]), delta(b["ebitda"], a["ebitda"])),
              ("Value (mid)", money(b["mid"]), money(a["mid"]), delta(b["mid"], a["mid"])),
              ("Range", f"{money(b['low'])} – {money(b['high'])}", f"{money(a['low'])} – {money(a['high'])}", ""),
              ("vs first line", rag_chip(b["rag"], pct(b["vs_first_line"], signed=True)), rag_chip(a["rag"], pct(a["vs_first_line"], signed=True)), "")]
@@ -770,7 +705,7 @@ def _method_body(m: dict, tables: dict) -> list:
     if m["method"] in ("trading_comps", "precedents"):
         mult = d["multiples"]
         disc = d.get("private_discount")
-        formula = (f"Normalized EBITDA {money(d['ebitda'])} × EV/EBITDA {mult[0]:.1f}x (25th) / {mult[1]:.1f}x (median) / {mult[2]:.1f}x (75th)"
+        formula = (f"EBITDA {money(d['ebitda'])} × EV/EBITDA {mult[0]:.1f}x (25th) / {mult[1]:.1f}x (median) / {mult[2]:.1f}x (75th)"
                    + (f" × (1 − {pct(disc)} private-company discount)" if disc else ""))
         peers = _peer_table(tables.get("trading_comps") if m["method"] == "trading_comps" else tables.get("precedent_transactions"),
                             mult, "company_name" if m["method"] == "trading_comps" else "target")
@@ -787,7 +722,7 @@ def _method_body(m: dict, tables: dict) -> list:
                 html.Div("Recovery waterfall (◆ bank claim)", className="eyebrow", style={"marginTop": "14px"}),
                 dcc.Graph(figure=charts.waterfall_chart(m), config={"displayModeBar": False}), _waterfall_table(d)]
     if m["method"] == "distressed_gc":
-        return [html.P(f"Normalized EBITDA {money(d['ebitda'])} × distressed EV/EBITDA {d['multiples'][0]:.1f}x – {d['multiples'][1]:.1f}x "
+        return [html.P(f"EBITDA {money(d['ebitda'])} × distressed EV/EBITDA {d['multiples'][0]:.1f}x – {d['multiples'][1]:.1f}x "
                        f"= {money(d['ev']['low'])} – {money(d['ev']['high'])}, less restructuring costs: "
                        f"{money(d['distributable']['low'])} – {money(d['distributable']['high'])} distributable.", className="small"),
                 _peer_table(tables.get("distressed_transactions"), d["multiples"], "target"),

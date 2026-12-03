@@ -205,7 +205,7 @@ def main() -> None:
     ti["wind_down_pct"] = "Liquidation!B11"
     wl["E11"], wl["F11"] = "=E10*$B$11", "=F10*$B$11"
     wl["A12"], wl["E12"], wl["F12"] = "Net distributable (liquidation)", "=E10-E11", "=F10-F11"
-    wl["A14"], wl["B14"] = "Normalized EBITDA", trbl.get("ebitda_normalized", trbl.get("ebitda_ltm"))
+    wl["A14"], wl["B14"] = "EBITDA used", trbl.get("ebitda_normalized", trbl.get("ebitda_ltm"))
     wl["A15"], wl["B15"], wl["C15"] = "Distressed EV/EBITDA (low, high)", trbl["dist_mult_low"], trbl["dist_mult_high"]
     wl["A16"], wl["B16"] = "Restructuring costs, % EV", trbl["restructuring_pct"]
     for c in ("B14", "B15", "C15", "B16"):

@@ -97,23 +97,6 @@ FIRST_LINE = {
     "D-2002": ("Recovery waterfall", 88.0, 18.0, 4.5, None, None, None, 0.85, "Special Assets Group", "2026-11-07"),
 }
 
-# Management / sponsor EBITDA add-backs (the "adjusted EBITDA" bridge the first line relied on).
-# borrower: (id, description, category, amount, support)
-ADDBACKS = {
-    "B001": [("A1", "Depot network restructuring (one-time)", "restructuring", 4.2, "QoE verified"),
-             ("A2", "Run-rate fuel-surcharge pricing", "pro_forma", 3.5, "Management estimate"),
-             ("A3", "Sponsor monitoring fees", "owner_related", 1.0, "Audited"),
-             ("A4", "CrossDock acquisition synergies (expected)", "synergies", 5.0, "Management estimate")],
-    "B002": [("A1", "Product recall (one-time)", "restructuring", 2.1, "QoE verified"),
-             ("A2", "Plant consolidation savings (run-rate)", "pro_forma", 1.8, "Management estimate")],
-    "B003": [("A1", "Stock-based compensation (non-cash)", "non_cash", 3.8, "Audited"),
-             ("A2", "Annualized new contract wins", "pro_forma", 2.5, "Management estimate")],
-    "B004": [("A1", "Plant closure costs", "restructuring", 3.0, "QoE verified"),
-             ("A2", "Expected customer re-win", "pro_forma", 4.0, "Management estimate")],
-    "B005": [("A1", "Store closure costs", "restructuring", 2.6, "QoE verified"),
-             ("A2", "Rent renegotiation savings (run-rate)", "pro_forma", 3.0, "Management estimate")],
-}
-
 RATES = [
     ("ust_10y", 0.0425), ("equity_risk_premium", 0.055), ("long_term_growth", 0.025),
     ("cost_of_debt_bbb", 0.062), ("cost_of_debt_bb", 0.074), ("cost_of_debt_b", 0.089), ("cost_of_debt_ccc", 0.125),
@@ -160,8 +143,6 @@ def main() -> None:
     write("first_line_valuation", ["deal_id", "primary_method", "value_musd", "ebitda_used", "multiple_used", "wacc",
                                    "terminal_growth", "growth_y1", "recovery_pct", "prepared_by", "valuation_date"],
           [(d, *v) for d, v in FIRST_LINE.items()])
-    write("ebitda_adjustments", ["borrower_id", "adj_id", "description", "category", "amount_musd", "support"],
-          [(b, *a) for b, adds in ADDBACKS.items() for a in adds])
 
     fin_rows = []
     for b, f in FIN.items():

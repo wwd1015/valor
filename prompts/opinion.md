@@ -3,7 +3,7 @@ Draft the second-line opinion on the first line's valuation, for the analyst to 
 - verdict: "concur" (second-line view supports the first line's value), "concur_with_exceptions"
   (supports it subject to the listed conditions), or "do_not_concur" (the first line's value is not
   supported). Weigh the traffic light on variance (`conclusion.rag`), the policy tests, the
-  earnings bridge and the checks. `rule_based_suggestion` is the deterministic suggestion; you may
+  first-line comparison and the checks. `rule_based_suggestion` is the deterministic suggestion; you may
   disagree if the evidence warrants it.
 - rationale: two or three sentences an approver can rely on.
 - conditions: concrete conditions or exceptions (empty if concur).

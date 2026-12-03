@@ -9,7 +9,6 @@ tables:
   balance_sheet_assets:  CORE_DB.FINANCIALS.BALANCE_SHEET_ASSETS
   capital_structure:     CORE_DB.LENDING.CAPITAL_STRUCTURE
   first_line_valuation:  CORE_DB.LENDING.FIRST_LINE_VALUATION     # the deal team's valuation package
-  ebitda_adjustments:    CORE_DB.FINANCIALS.EBITDA_ADJUSTMENTS      # management / sponsor add-backs
   # Market data is assumed to land in Snowflake from vendor feeds (e.g. Bloomberg).
   mkt_rates:             MARKET_DB.REFERENCE.RATES
   mkt_sector_params:     MARKET_DB.REFERENCE.SECTOR_PARAMS

@@ -31,30 +31,25 @@ methods:
     weight_input: w_txn
 conclusion: enterprise_value          # enterprise_value | bank_recovery
 headline_metrics: [concluded_ev, ev_range, vs_first_line, ltv, coverage]
-steps: [scope, earnings, assumptions, valuation, challenge, opinion, approval, deliver]
+steps: [scope, documents, workbook, assumptions, valuation, challenge, opinion, approval, deliver]
 you_provide:
   - Deal and borrower selection (data pulls automatically from Snowflake)
   - Review of every key input, with a rationale for each change
   - Decisions on each agent recommendation
 you_get:
-  - Normalized EBITDA, with every add-back accepted or haircut
   - Enterprise value by method, a reconciled range, and a downside case
   - Loan-to-value and coverage tested against policy limits
   - An assumption-by-assumption comparison with the first line and a formal opinion
   - Valuation memo with an adjustments table and full audit trail
-report_sections: [opinion, deal_summary, earnings, first_line_comparison, results, downside, adjustments, risks, approvals]
+report_sections: [opinion, deal_summary, first_line_comparison, results, downside, adjustments, risks, approvals]
 
 input_groups:
   - id: operating
     label: Operating base (last fiscal year)
     inputs:
       - {key: revenue_ltm, label: "Revenue, LTM", unit: musd, source: "fin:revenue", used_by: [dcf]}
-      - {key: ebitda_ltm, label: "Reported EBITDA, LTM", unit: musd, source: "fin:ebitda", used_by: [earnings]}
+      - {key: ebitda_ltm, label: "EBITDA, LTM", unit: musd, source: "fin:ebitda", used_by: [comps, precedents]}
 
-  - id: ebitda_adjustments
-    label: EBITDA add-backs accepted
-    note: Share of each management add-back the second line accepts. Normalized EBITDA drives the multiples.
-    dynamic: ebitda_adjustments
 
   - id: projections
     label: Management projections

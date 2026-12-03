@@ -82,8 +82,7 @@ To stop it, press `Ctrl+C` in the terminal.
 | Term | What it means here |
 |---|---|
 | First line / second line | The first line (the deal team) values the business; the second line (you) independently reviews that valuation. |
-| Add-backs | Items management adds to reported EBITDA (one-off costs, expected savings, synergies). The first line usually takes management's "adjusted EBITDA". |
-| Normalized EBITDA | Reported EBITDA plus the share of each add-back you accept. Every multiple-based value uses it. |
+| EBITDA | The officer's EBITDA assumption, used as is by every multiple-based method. Any normalization is part of the officer's assessment in the workbook; Valor has no separate earnings bridge. |
 | Methods | Performing: DCF, trading comparables, precedent transactions. Troubled: liquidation analysis, distressed going concern. Each gives a low–high range; weights reconcile them. |
 | Loan-to-value (LTV) | (Debt ranking ahead of the bank + bank commitment) ÷ enterprise value. Policy limit: 60%, or 75% in the downside case. |
 | Coverage | (Enterprise value − debt ahead of the bank) ÷ bank commitment. Policy minimum: 1.5x. |
@@ -103,7 +102,7 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
 1. **New case.** Choose the valuation request. The workflow is suggested from the deal's risk status
    (Performing or Troubled). Then **Create case**.
 2. **Scope.**
-   - Press **Pull data**. Valor loads the deal, financials, projections, add-backs, claims and market data.
+   - Press **Pull data**. Valor loads the deal, financials, projections, claims and market data.
    - Review the first line's package: their EBITDA, multiple, WACC, growth.
    - Browse the pulled tables in the tabs. **CSV** downloads one table; **Download all (.xlsx)** gives every table
      plus an Inputs sheet listing each input's source.
@@ -121,16 +120,12 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
    - After each save, type a note and **Upload a version**. Valor shows what moved and how the value changed.
    - When you are done, give a reason and **Mark final**. The version's assumptions are carried into the case,
      each logged with your reason. Re-run the valuation.
-5. **Earnings.**
-   - The bridge shows reported EBITDA, each add-back, and your normalized EBITDA against management's figure.
-   - Click an add-back's percentage to change how much of it you accept. Give a reason; it goes to the audit trail.
-   - The Haircut figure shows how much value the difference is worth at the peer multiple.
-6. **Assumptions.**
+5. **Assumptions.**
    - Your changes sit at the top. Below is the workbench, one section per group (projections, cash flow,
      discount rate, multiples, exposure, downside shocks, weights).
    - Click **Adjust**, or a Y1–Y5 cell, to change a value; a rationale is required. Source values stay visible.
    - Press **Run valuation** when done.
-7. **Valuation.** Read it top to bottom:
+6. **Valuation.** Read it top to bottom:
    - Headline numbers.
    - **How the value is built:** click a method card for its workings, such as the DCF projection and sensitivity, or
      the peer set.
@@ -139,21 +134,21 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
    - **Agent commentary:** written automatically after each run; allow 15–20 s with Claude.
    - **Review checks.**
    - **What-if:** try values without saving anything.
-8. **Challenge.**
+7. **Challenge.**
    - Compare the first line's assumptions with yours, row by row.
    - Press **Ask the agent** for recommendations, then Accept, Edit or Reject each one. Edit and Reject need a
      reason.
    - Accepted changes become normal audited adjustments. Re-run the valuation afterwards.
-9. **Opinion.**
+8. **Opinion.**
    - The rules suggest a verdict. **Draft with agent** writes a rationale, conditions, top risks and questions
      for the first line.
    - Edit it, choose the verdict, and press **Save opinion**.
    - If you re-run the valuation later, save the opinion again.
-10. **Approval.**
+9. **Approval.**
    - The checklist shows what is still missing: a current valuation, decided recommendations, answered
      challenges, and an opinion on the latest run.
    - Add a note and **Submit**. The case is then frozen while it is reviewed.
-11. **Deliver.**
+10. **Deliver.**
    - Choose a template (full memo, one-page summary or slides) and press **Generate**. Untick "agent narrative"
      for a faster report without a Claude call.
    - Download .docx, open the HTML and print it to PDF, or download Markdown.

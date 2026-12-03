@@ -1,6 +1,5 @@
 """Second-line review analytics on top of the valuation methods. All deterministic:
 
-- earnings bridge: reported EBITDA + accepted share of each management add-back = normalized EBITDA
 - downside case (performing): every method re-run with EBITDA, multiple and discount-rate shocks
 - present value of recoveries and the implied specific reserve (troubled)
 - policy tests (LTV, coverage) and the traffic-light status on variance to the first line
@@ -12,29 +11,14 @@ from __future__ import annotations
 from valor.engine.base import r2
 
 
-# ── earnings ─────────────────────────────────────────────────────────
+# ── values the methods see ───────────────────────────────────────────
 
-def earnings_bridge(values: dict, addbacks: list[dict]) -> dict:
-    reported = values.get("ebitda_ltm") or 0.0
-    rows = []
-    for a in addbacks:
-        acc = values.get(f"addback.{a['adj_id']}", 0.0)
-        rows.append({"adj_id": a["adj_id"], "description": a["description"], "category": a["category"],
-                     "support": a["support"], "amount": a["amount"], "accepted_pct": acc,
-                     "accepted": round(a["amount"] * acc, 4)})
-    claimed = sum(r["amount"] for r in rows)
-    accepted = sum(r["accepted"] for r in rows)
-    return {"reported": reported, "rows": rows, "management_adjusted": round(reported + claimed, 4),
-            "normalized": round(reported + accepted, 4), "claimed": round(claimed, 4), "accepted": round(accepted, 4),
-            "accepted_share_of_reported": round(accepted / reported, 4) if reported else None}
-
-
-def effective_values(values: dict, bridge: dict) -> dict:
-    """The values the methods see: multiples apply to normalized EBITDA."""
+def effective_values(values: dict) -> dict:
+    """The officer's EBITDA assumption is used as is: there is no separate earnings bridge. The troubled
+    methods read it under the name ebitda_normalized."""
     v = dict(values)
-    v["ebitda_reported"] = values.get("ebitda_ltm")
-    v["ebitda_ltm"] = bridge["normalized"]
-    v["ebitda_normalized"] = bridge["normalized"]
+    if v.get("ebitda_normalized") is None and v.get("ebitda_ltm") is not None:
+        v["ebitda_normalized"] = v["ebitda_ltm"]
     return v
 
 
@@ -104,7 +88,7 @@ def policy_tests(conclusion: dict, downside: dict | None, policy: dict) -> list[
 
 # ── first line vs second line ────────────────────────────────────────
 
-def first_line_comparison(first: dict, values: dict, bridge: dict, methods: dict, conclusion: dict, policy: dict) -> list[dict]:
+def first_line_comparison(first: dict, values: dict, methods: dict, conclusion: dict, policy: dict) -> list[dict]:
     """Rows of (assumption, first line, second line, unit). Variance is relative except for rates (pt)."""
     if not first:
         return []
@@ -122,7 +106,7 @@ def first_line_comparison(first: dict, values: dict, bridge: dict, methods: dict
         rows.append({"assumption": label, "first_line": fl, "second_line": sl, "unit": unit, "delta": delta,
                      "delta_kind": "pt" if pts else "rel", "status": status})
 
-    add("EBITDA used", first.get("ebitda_used"), bridge["normalized"], "musd")
+    add("EBITDA used", first.get("ebitda_used"), values.get("ebitda_ltm"), "musd")
     if conclusion["measure"] == "enterprise_value":
         add("EV / EBITDA multiple", first.get("multiple_used"), values.get("comps_mid"), "x")
         if "dcf" in methods:

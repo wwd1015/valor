@@ -1,4 +1,4 @@
-"""Distressed going-concern valuation: normalized EBITDA x distressed EV/EBITDA (low / high),
+"""Distressed going-concern valuation: EBITDA x distressed EV/EBITDA (low / high),
 less restructuring costs, then the recovery waterfall. Measure: bank recovery, USD millions."""
 
 from __future__ import annotations

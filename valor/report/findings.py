@@ -104,14 +104,6 @@ def build(case_id: str, actor: str) -> dict:
                "projection": [{k: (money(v) if k != "year" else v) for k, v in row.items()} for row in dd["projection"]]}
 
     # ── second-line review content ──
-    e = res.get("earnings") or {}
-    earnings = None
-    if e:
-        earnings = {"reported": money(e["reported"]), "management_adjusted": money(e["management_adjusted"]),
-                    "normalized": money(e["normalized"]), "accepted": money(e["accepted"]), "claimed": money(e["claimed"]),
-                    "rows": [{"description": r["description"], "category": r["category"].replace("_", " "), "support": r["support"],
-                              "amount": money(r["amount"]), "accepted_pct": pct(r["accepted_pct"]), "accepted": money(r["accepted"])}
-                             for r in e["rows"]]}
     comparison = [{"assumption": r["assumption"], "first_line": fmt(r["first_line"], r["unit"]),
                    "second_line": fmt(r["second_line"], r["unit"]),
                    "delta": (f"{r['delta'] * 100:+.2f}pt" if r["delta_kind"] == "pt" else pct(r["delta"], signed=True))
@@ -154,7 +146,7 @@ def build(case_id: str, actor: str) -> dict:
         "results": results, "conclusion": concl, "key_inputs": key_inputs, "adjustments": adjustments,
         "recommendations": recs, "approvals": approvals, "waterfall": waterfall, "dcf": dcf,
         "checks": run["checks"], "summary_line": summary_line,
-        "opinion": opinion, "earnings": earnings, "comparison": comparison, "downside": downside, "reserve": reserve,
+        "opinion": opinion, "comparison": comparison, "downside": downside, "reserve": reserve,
         "policy_tests": tests,
         "deal_profile": _profile(case_id), "workbook": _workbook(case_id),
         "run": {"id": run["id"], "ts": run["ts"][:16].replace("T", " "), "inputs_hash": run["inputs_hash"],

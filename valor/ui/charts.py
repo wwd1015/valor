@@ -65,36 +65,3 @@ def waterfall_chart(method: dict) -> go.Figure:
     _layout(fig, 60 + 44 * len(labels))
     fig.update_layout(barmode="overlay")
     return fig
-
-
-def earnings_bridge(e: dict) -> go.Figure:
-    """Reported EBITDA → accepted add-backs → normalized, with management-adjusted as a reference."""
-    def wrap(t, width=18):
-        words, lines, cur = t.replace("(", "").replace(")", "").split(), [], ""
-        for w in words:
-            if len(cur) + len(w) + 1 > width and cur:
-                lines.append(cur)
-                cur = w
-            else:
-                cur = f"{cur} {w}".strip()
-        lines.append(cur)
-        return "<br>".join(lines[:3])
-    labels = ["Reported"] + [wrap(r["description"]) for r in e["rows"]] + ["Normalized"]
-    measures = ["absolute"] + ["relative"] * len(e["rows"]) + ["total"]
-    values = [e["reported"]] + [r["accepted"] for r in e["rows"]] + [0]
-    text = [f"{e['reported']:,.1f}"] + [f"+{r['accepted']:,.1f}" + (f" of {r['amount']:,.1f}" if r["accepted"] != r["amount"] else "")
-                                         for r in e["rows"]] + [f"{e['normalized']:,.1f}"]
-    fig = go.Figure(go.Waterfall(x=labels, y=values, measure=measures, text=text, textposition="outside",
-                                 connector=dict(line=dict(color=LINE, width=1)),
-                                 increasing=dict(marker=dict(color="#7fa8c9")), totals=dict(marker=dict(color=GREEN)),
-                                 decreasing=dict(marker=dict(color="#c0504d")), cliponaxis=False,
-                                 hovertemplate="%{x}: %{text}<extra></extra>"))
-    fig.add_hline(y=e["management_adjusted"], line=dict(color=BRASS, width=1.5, dash="dash"))
-    fig.add_annotation(x=0, xref="paper", xanchor="left", y=e["management_adjusted"], yanchor="bottom",
-                       text=f"Management adjusted {e['management_adjusted']:,.1f}", showarrow=False, font=dict(size=11, color=BRASS))
-    _layout(fig, 300)
-    fig.update_layout(margin=dict(l=10, r=20, t=30, b=40))
-    fig.update_yaxes(gridcolor=LINE, range=[0, max(e["management_adjusted"], e["normalized"]) * 1.18])
-    fig.update_xaxes(gridcolor="rgba(0,0,0,0)", tickfont=dict(size=11, color=INK), tickangle=0)
-    fig.update_layout(height=330, margin=dict(l=10, r=20, t=30, b=70))
-    return fig

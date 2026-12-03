@@ -30,25 +30,6 @@ def run(template: dict, values: dict, valuation: dict, history: dict, policy: di
     policy = policy or {}
     methods = {m["method"]: m for m in valuation["methods"]}
     c = valuation["conclusion"]
-    e = valuation.get("earnings")
-
-    if e and e["reported"]:
-        share = e["accepted"] / e["reported"]
-        cap = policy.get("addback_cap", 0.2)
-        if share > cap:
-            out.append(_check("addback_cap", "high", "Accepted add-backs exceed policy cap",
-                              f"Accepted add-backs are {share:.0%} of reported EBITDA, above the {cap:.0%} cap."))
-        for r in e["rows"]:
-            if r["category"] == "synergies" and r["accepted_pct"] > 0:
-                out.append(_check(f"syn_{r['adj_id']}", "medium", "Expected synergies credited",
-                                  f"{r['description']}: {r['accepted_pct']:.0%} accepted. Synergies not yet realized are "
-                                  "normally excluded from collateral value.", f"addback.{r['adj_id']}", r["accepted_pct"], 0.0))
-        gap = e["management_adjusted"] - e["normalized"]
-        if gap > 0 and e["management_adjusted"]:
-            out.append(_check("ebitda_gap", "medium" if gap / e["management_adjusted"] > 0.1 else "low",
-                              "First line relies on management-adjusted EBITDA",
-                              f"Normalized EBITDA is {e['normalized']:,.1f} against management's {e['management_adjusted']:,.1f} "
-                              f"({-gap / e['management_adjusted']:+.0%})."))
 
     for t in valuation.get("policy_tests") or []:
         if not t["pass"]:
@@ -123,10 +104,10 @@ def run(template: dict, values: dict, valuation: dict, history: dict, policy: di
     if "distressed_gc" in methods:
         ltm = history.get("ltm_ebitda")
         avg3 = history.get("avg3_ebitda")
-        norm = e["normalized"] if e else values.get("ebitda_normalized")
+        norm = values.get("ebitda_normalized", values.get("ebitda_ltm"))
         if norm and avg3 and ltm and norm > ltm * 1.05:
-            out.append(_check("norm_ebitda", "medium", "Normalized EBITDA above LTM",
-                              f"Normalized EBITDA of {norm:,.1f} exceeds LTM EBITDA of {ltm:,.1f}; support the add-backs."))
+            out.append(_check("norm_ebitda", "medium", "EBITDA used is above LTM",
+                              f"The EBITDA used, {norm:,.1f}, exceeds LTM EBITDA of {ltm:,.1f}; support the figure."))
         if norm and avg3 and ltm and abs(norm - ltm) < 1e-6 and avg3 > ltm * 1.3:
             out.append(_check("ebitda_trend", "low", "EBITDA is declining fast",
                               f"LTM EBITDA ({ltm:,.1f}) is well below the three-year average ({avg3:,.1f}); "

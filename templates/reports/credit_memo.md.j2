@@ -62,19 +62,6 @@ No opinion recorded yet.
 {%- endfor %}
 {% endif %}
 
-{% if earnings %}
-## Earnings: normalized EBITDA
-
-| Item | Category | Support | Claimed | Accepted | Accepted amount |
-|---|---|---|---|---|---|
-| Reported EBITDA, LTM | | | | | {{ earnings.reported }} |
-{% for r in earnings.rows %}
-| {{ r.description | cell }} | {{ r.category }} | {{ r.support }} | {{ r.amount }} | {{ r.accepted_pct }} | {{ r.accepted }} |
-{% endfor %}
-| **Normalized EBITDA (second line)** | | | {{ earnings.claimed }} | | **{{ earnings.normalized }}** |
-| Management-adjusted EBITDA | | | | | {{ earnings.management_adjusted }} |
-{% endif %}
-
 {% if comparison %}
 ## First line versus second line
 

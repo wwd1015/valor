@@ -34,11 +34,6 @@ def compact_results(run: dict) -> dict:
             keep["bank_recovery_pct"] = {s: d["waterfall"][s]["bank_recovery_pct"] for s in ("low", "high")}
         methods.append(keep)
     out = {"methods": methods, "conclusion": res["conclusion"]}
-    e = res.get("earnings")
-    if e:
-        out["earnings"] = {k: e[k] for k in ("reported", "management_adjusted", "normalized", "claimed", "accepted")}
-        out["earnings"]["add_backs"] = [{k: r[k] for k in ("description", "category", "support", "amount", "accepted_pct")}
-                                        for r in e["rows"]]
     if res.get("downside"):
         d = res["downside"]
         out["downside"] = {k: d.get(k) for k in ("low", "mid", "high", "ltv_mid", "coverage_mid", "shocks")}
@@ -155,7 +150,7 @@ NARRATIVE_SCHEMA = {"type": "object", "properties": {
 
 def draft_narrative(findings: dict) -> tuple[dict, dict]:
     payload = {k: findings[k] for k in ("deal", "workflow", "results", "conclusion", "adjustments", "recommendations",
-                                        "opinion", "earnings", "comparison", "downside", "reserve")}
+                                        "opinion", "comparison", "downside", "reserve")}
     if findings.get("deal_profile"):
         payload["deal_profile"] = findings["deal_profile"]
     prompt = prompt_text("narrative", payload=json.dumps(payload, indent=1, default=str))
