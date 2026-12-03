@@ -1,0 +1,21 @@
+{
+  "v": 5,
+  "createdOnFiles": { "v": 1, "at": "2026-12-02T14:26:47Z" },
+  "lists": "css",
+  "format": { "v": 1, "shared": ["project/deck.css"] },
+  "title": "Valor: from inbox to approved valuation",
+  "cover": "cover",
+  "order": ["cover", "problem", "split", "flow", "constraints", "platforms", "controls", "vision", "options", "next"],
+  "sections": {
+    "s1": { "description": "Why: requests arrive by email and are tracked by hand.", "start": "cover" },
+    "s2": { "description": "What: Valor’s Front Office and Back Office, joined by two human gates.", "start": "split" },
+    "s3": { "description": "Why two parts: the environment's limits and each platform's strengths.", "start": "constraints" },
+    "s4": { "description": "Where it goes: one pipeline, and the platform changes that would merge the two parts.", "start": "vision" },
+    "s5": { "description": "Status and the decisions that unlock the next phases.", "start": "next" }
+  },
+  "faces": {
+    "fraunces": { "family": "Fraunces", "href": "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..700&family=Hanken+Grotesk:wght@400..700&display=swap" },
+    "hanken-grotesk": { "family": "Hanken Grotesk", "href": "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..700&family=Hanken+Grotesk:wght@400..700&display=swap" }
+  },
+  "designSystems": []
+}

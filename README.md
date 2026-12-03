@@ -13,6 +13,8 @@ Valor has two parts:
 - **Back Office** (this Python app): the valuation review itself.
 - **[Front Office](front_office/README.md)**: request intake and tracking (scope and level, team lead sign-off, assignment, priority, delivery risk), built as a Google Sheet with an Apps Script web app because it has to live where the requests and files are.
 
+The [overview deck](docs/deck/valor-overview.pdf) explains both parts for leadership and business partners.
+
 - New here? Read the **[user guide](docs/USER_GUIDE.md)**: setup, a full walkthrough, and how to swap in real data.
 - Working on the code with Claude Code? See **[CLAUDE.md](CLAUDE.md)**.
 

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Valor: from inbox to approved valuation</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..700&family=Hanken+Grotesk:wght@400..700&display=swap">
+<style>
+body { margin: 0; background: #1b2430; }
+.wrap { width: 100vw; aspect-ratio: 16 / 9; overflow: hidden; position: relative; margin: 0 auto 12px; }
+.wrap > section { width: 1920px; height: 1080px; box-sizing: border-box; overflow: hidden; transform-origin: 0 0; position: absolute; top: 0; left: 0; }
+aside { display: none; }
+/* Ledger look, shared with Valor and Cyber Credit Officer: paper, navy ink, one brass accent. */
+section { background: #F6F7F4; color: #14213D; font-family: 'Hanken Grotesk', Arial, sans-serif; padding: 128px; display: flex; flex-direction: column; }
+section.dark { background: #0E2A44; color: #F6F7F4; }
+section.tint { background: #ECEFF3; }
+
+.eyebrow { font-size: 24px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #8A6A1E; margin: 0 0 20px; }
+.dark .eyebrow { color: #D9B866; }
+h1 { font-family: 'Fraunces', Georgia, serif; font-weight: 400; font-size: 88px; line-height: 1.08; margin: 0; letter-spacing: -0.01em; }
+.title { font-family: 'Fraunces', Georgia, serif; font-weight: 400; font-size: 56px; line-height: 1.12; margin: 0 0 48px; color: #14213D; width: 1500px; letter-spacing: -0.01em; }
+.dark .title { color: #F6F7F4; }
+.lede { font-size: 32px; line-height: 1.4; color: #4A5568; margin: 0; }
+.dark .lede { color: #C7D3E0; }
+.byline { font-size: 26px; color: #C7D3E0; margin: 0; }
+.rule { width: 120px; height: 4px; background: #C9A24A; margin: 48px 0; }
+
+.cards { display: flex; gap: 32px; }
+.card { flex: 1; background: #FDFDFB; border: 1px solid #D8DEE6; border-top: 4px solid #004977; border-radius: 6px; padding: 36px 36px 40px; }
+.card.brass { border-top-color: #C9A24A; }
+.card h3 { font-size: 32px; font-weight: 700; margin: 0 0 16px; color: #14213D; }
+.card p { font-size: 26px; line-height: 1.45; color: #4A5568; margin: 0; }
+.card .kicker { font-size: 24px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #8A6A1E; margin: 0 0 12px; }
+
+.cols { display: flex; gap: 48px; }
+.col { flex: 1; background: #FDFDFB; border: 1px solid #D8DEE6; border-radius: 6px; padding: 40px 44px 44px; }
+.col.navy { border-left: 6px solid #004977; }
+.col.brass { border-left: 6px solid #C9A24A; }
+.col h3 { font-family: 'Fraunces', Georgia, serif; font-weight: 400; font-size: 48px; margin: 0 0 6px; color: #14213D; }
+.col .role { font-size: 26px; font-weight: 600; color: #004977; margin: 0 0 24px; }
+.col.brass .role { color: #8A6A1E; }
+.col ul { margin: 0; padding-left: 32px; }
+.col li { font-size: 26px; line-height: 1.45; color: #334155; margin-bottom: 14px; }
+.col .where { font-size: 24px; color: #5A6473; margin: 20px 0 0; padding-top: 18px; border-top: 1px solid #D8DEE6; }
+
+.grid { border-collapse: collapse; width: 100%; }
+.grid th { font-size: 24px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5A6473; text-align: left; padding: 0 28px 16px 0; border-bottom: 2px solid #14213D; }
+.grid td { font-size: 26px; line-height: 1.4; color: #334155; padding: 22px 28px 22px 0; border-bottom: 1px solid #D8DEE6; vertical-align: top; }
+.grid td.name { font-weight: 700; color: #14213D; width: 380px; }
+.grid td.no { color: #8A3B12; }
+
+.note { font-size: 28px; line-height: 1.4; color: #14213D; border-left: 4px solid #C9A24A; padding-left: 24px; margin: 40px 0 0; }
+.note b { font-weight: 700; }
+
+.steps { display: flex; gap: 0; margin: 8px 0 0; }
+.step { flex: 1; padding: 28px 28px 32px; background: #FDFDFB; border: 1px solid #D8DEE6; border-left: none; }
+.step:first-child { border-left: 1px solid #D8DEE6; border-radius: 6px 0 0 6px; }
+.step:last-child { border-radius: 0 6px 6px 0; }
+.step .n { font-family: 'Fraunces', Georgia, serif; font-size: 48px; color: #004977; margin: 0 0 12px; line-height: 1; }
+.step p { font-size: 26px; line-height: 1.4; color: #334155; margin: 0; }
+
+.status { display: flex; gap: 48px; }
+.status .done { flex: 1; }
+.status .asks { flex: 1.3; }
+.status h3 { font-size: 24px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #8A6A1E; margin: 0 0 20px; }
+.status ol, .status ul { margin: 0; padding-left: 36px; }
+.status li { font-size: 28px; line-height: 1.45; color: #334155; margin-bottom: 18px; }
+
+/* arrival motion: the finished look is the plain rule */
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+.cards > .card, .cols > .col, .steps > .step { animation: rise 480ms cubic-bezier(0.25, 1, 0.5, 1) both; }
+.cards > .card:nth-child(2), .cols > .col:nth-child(2), .steps > .step:nth-child(2) { animation-delay: 100ms; }
+.cards > .card:nth-child(3), .steps > .step:nth-child(3) { animation-delay: 200ms; }
+.cards > .card:nth-child(4), .steps > .step:nth-child(4) { animation-delay: 300ms; }
+.steps > .step:nth-child(5) { animation-delay: 400ms; }
+
+</style></head><body>
+<div class="wrap"><section id="cover" class="dark" style="justify-content:center">
+<p class="eyebrow">Second-line valuation review · Proposal · December 2026</p>
+<h1 style="width:1500px">Valor takes a valuation request from the inbox to an approved review</h1>
+<div class="rule"></div>
+<p class="lede" style="width:1300px">One system in two parts: the Front Office runs intake and tracking, and the Back Office does the valuation.</p>
+<p class="byline" style="margin-top:40px">[Presenter name] · [Team name]</p>
+<aside>One idea to land: Valor is one system, built in two parts because of where our data and our AI tools can run today.</aside>
+</section>
+</div><div class="wrap"><section id="problem">
+<p class="eyebrow">Where we start</p>
+<h2 class="title">The team runs a working process today, but it depends on manual effort that will not scale</h2>
+<div class="cards">
+<div class="card"><p class="kicker">Intake and tracking</p><h3>A shared mailbox and a team-built tracker</h3><p>Requests arrive in a shared mailbox with five or six standard attachments. The team logs them in its own Excel tracker. It works, but scoping, assignment and status updates are all done by hand.</p></div>
+<div class="card"><p class="kicker">Valuation logic</p><h3>Many files, each with several workbooks</h3><p>DCF, comparables, precedent transactions and liquidation analysis live across multiple Excel files the team has built and maintained. Tracing an input or an adjustment across them takes real effort.</p></div>
+<div class="card brass"><p class="kicker">Governance</p><h3>Controls exist, held in people and spreadsheets</h3><p>Scope criteria, review levels and sign-off are already applied. They depend on individual knowledge and manual records rather than a system that enforces and logs them.</p></div>
+</div>
+<p class="note">The aim is to build on what the team already does, not to replace it.</p>
+<aside>Credit the team first. The tracker and the workbooks are real assets; the issue is scale, traceability and the time spent on coordination rather than analysis.</aside>
+</section>
+</div><div class="wrap"><section id="split">
+<p class="eyebrow">What we are building</p>
+<h2 class="title">Valor splits the work into a Front Office that coordinates and a Back Office that analyzes</h2>
+<div class="cols">
+<div class="col navy">
+<h3>Front Office</h3>
+<p class="role">Coordinates the work</p>
+<ul>
+<li>Reads each request and applies the team’s scope criteria</li>
+<li>The team lead signs off on scope and review level</li>
+<li>Assigns work by level and current workload</li>
+<li>Tracks status, priority and delivery risk for everyone</li>
+</ul>
+<p class="where">Runs in Google Workspace · replaces the Excel tracker</p>
+</div>
+<div class="col brass">
+<h3>Back Office</h3>
+<p class="role">Does the valuation</p>
+<ul>
+<li>Pulls deal, financial and market data</li>
+<li>Runs DCF, comparables, precedents and liquidation in tested code</li>
+<li>Claude challenges inputs and drafts the report</li>
+<li>Maker-checker approval before anything is final</li>
+</ul>
+<p class="where">Runs in Claude Code · carries over the team’s workbook logic</p>
+</div>
+</div>
+<aside>The Front Office answers “what is in the queue and is it on time”. The Back Office answers “what is it worth and why”. Both parts keep the team’s existing criteria and methods.</aside>
+</section>
+</div><div class="wrap"><section id="flow">
+<p class="eyebrow">How a request moves</p>
+<h2 class="title" style="margin-bottom:32px">One request passes two human gates on its way through Valor</h2>
+<svg aria-label="Flow: a request email is scoped and leveled in the Front Office, the team lead signs off, the case is assigned and exported to the Back Office, where the valuation and Claude's challenge run, maker-checker approves, and the report returns to the Front Office where the case is closed." width="1664" height="620" viewBox="0 0 1664 660" font-family="Hanken Grotesk, Arial, sans-serif">
+<defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4A5568"/></marker></defs>
+<rect x="0" y="0" width="1664" height="300" rx="8" fill="#E3EAF2"/>
+<rect x="0" y="360" width="1664" height="300" rx="8" fill="#EFE9DA"/>
+<text x="30" y="48" font-size="24" font-weight="700" letter-spacing="2" fill="#004977">FRONT OFFICE · GOOGLE WORKSPACE</text>
+<text x="30" y="408" font-size="24" font-weight="700" letter-spacing="2" fill="#7A5C16">BACK OFFICE · CLAUDE CODE</text>
+<g fill="none" stroke="#4A5568" stroke-width="2.5">
+<path d="M270 170H322" marker-end="url(#fa)"/>
+<path d="M570 170H632" marker-end="url(#fa)"/>
+<path d="M880 170H952" marker-end="url(#fa)"/>
+<path d="M1080 218V474" marker-end="url(#fa)"/>
+<path d="M1200 530H1312" marker-end="url(#fa)"/>
+<path d="M1440 482V226" marker-end="url(#fa)"/>
+</g>
+<g font-size="26" text-anchor="middle" fill="#14213D">
+<rect x="30" y="122" width="240" height="96" rx="8" fill="#FDFDFB" stroke="#004977" stroke-width="2"/>
+<text x="150" y="164">Request email</text><text x="150" y="196" font-size="24" fill="#4A5568">shared mailbox</text>
+<rect x="330" y="122" width="240" height="96" rx="8" fill="#FDFDFB" stroke="#004977" stroke-width="2"/>
+<text x="450" y="164">Scope and level</text><text x="450" y="196" font-size="24" fill="#4A5568">team’s criteria</text>
+<rect x="640" y="122" width="240" height="96" rx="8" fill="#F6EBCB" stroke="#B8902F" stroke-width="3"/>
+<text x="760" y="164" font-weight="700">Lead sign-off</text><text x="760" y="196" font-size="24" fill="#5C4610">gate 1</text>
+<rect x="960" y="122" width="240" height="96" rx="8" fill="#FDFDFB" stroke="#004977" stroke-width="2"/>
+<text x="1080" y="164">Assigned and</text><text x="1080" y="196">tracked</text>
+<rect x="1320" y="122" width="240" height="96" rx="8" fill="#FDFDFB" stroke="#004977" stroke-width="2"/>
+<text x="1440" y="164">Report delivered,</text><text x="1440" y="196">case closed</text>
+<rect x="960" y="482" width="240" height="96" rx="8" fill="#FDFDFB" stroke="#8A6A1E" stroke-width="2"/>
+<text x="1080" y="524">Valuation and</text><text x="1080" y="556">Claude challenge</text>
+<rect x="1320" y="482" width="240" height="96" rx="8" fill="#F6EBCB" stroke="#B8902F" stroke-width="3"/>
+<text x="1440" y="524" font-weight="700">Maker-checker</text><text x="1440" y="556" font-size="24" fill="#5C4610">gate 2</text>
+</g>
+<text x="1096" y="338" font-size="24" fill="#4A5568">case export</text>
+<text x="1456" y="338" font-size="24" fill="#4A5568">approved report</text>
+</svg>
+<aside>Point at the two gold boxes: people decide at both. Everything between them is automated or assisted. The case export is the handoff today; slide 9 shows how it could become automatic.</aside>
+</section>
+</div><div class="wrap"><section id="constraints">
+<p class="eyebrow">Why two parts</p>
+<h2 class="title">Our environment, not a design preference, splits Valor into two parts today</h2>
+<table class="grid">
+<tr><th>Platform</th><th>What it can do here</th><th>What it cannot do here</th></tr>
+<tr><td class="name">Claude<br><span style="font-weight:400;color:#5A6473;font-size:24px">Claude Code on the analyst’s laptop</span></td><td>Run code, read the Excel models, reason and write</td><td class="no">Reach Gmail, Drive or Sheets, or run on its own when an email arrives</td></tr>
+<tr><td class="name">Gemini<br><span style="font-weight:400;color:#5A6473;font-size:24px">Chat app with Gems</span></td><td>Read Gmail and Drive for a person, inside a chat</td><td class="no">Be called by a script: there is no API access, so it cannot run unattended</td></tr>
+<tr><td class="name">Apps Script<br><span style="font-weight:400;color:#5A6473;font-size:24px">Google Workspace automation</span></td><td>Watch the mailbox, label and file emails, write to Sheets, on a schedule</td><td class="no">Use AI: it runs rules only</td></tr>
+</table>
+<p class="note"><b>So:</b> coordination lives where the mail and files are, and analysis lives where the code and the model can run.</p>
+<aside>No single platform we have today can both see the mailbox and run the valuation. That is the only reason for two parts. Slide 9 shows what would let us merge them.</aside>
+</section>
+</div><div class="wrap"><section id="platforms">
+<p class="eyebrow">Why each platform</p>
+<h2 class="title">Each part of Valor runs on the platform that is strongest for its job</h2>
+<div class="cols">
+<div class="col navy">
+<h3>Front Office on Workspace</h3>
+<p class="role">The work is coordination</p>
+<ul>
+<li>Requests, attachments and stakeholders are already in Gmail, Drive and Sheets</li>
+<li>Apps Script automates them with no new infrastructure</li>
+<li>Scoping follows the team’s rules, so no model is needed to decide</li>
+<li>A Gemini Gem helps a reviewer read a messy reply, if wanted</li>
+</ul>
+</div>
+<div class="col brass">
+<h3>Back Office on Claude</h3>
+<p class="role">The work is analysis and judgment</p>
+<ul>
+<li>Valuation needs tested, versioned code, not chat</li>
+<li>Claude translates the team’s workbook logic into that code, checked against the workbooks’ own results</li>
+<li>Claude explains results, challenges inputs and drafts the report</li>
+<li>Every number comes from the engine, never from the model</li>
+</ul>
+</div>
+</div>
+<p class="note">In both parts, <b>models extract and explain; rules and people decide.</b></p>
+<aside>This is the line leadership should remember: AI never makes the scope call or produces a number on its own.</aside>
+</section>
+</div><div class="wrap"><section id="controls" class="tint">
+<p class="eyebrow">Governance</p>
+<h2 class="title">Shared controls make the two parts one auditable process</h2>
+<div class="cards">
+<div class="card brass"><h3>Human gates</h3><p>The team lead signs off on scope and level. Maker-checker approves every valuation before it is final.</p></div>
+<div class="card"><h3>Full audit trail</h3><p>Every override, reason, assignment and status change is logged with who and when, in both parts.</p></div>
+<div class="card"><h3>Nothing sent automatically</h3><p>Emails to requesters are saved as drafts. A person reviews and sends every one.</p></div>
+<div class="card"><h3>Versioned rules</h3><p>Scope criteria and translated workbook logic are versioned and tested, so any past decision can be replayed.</p></div>
+</div>
+<p class="note">The team’s existing controls stay the same; the system now enforces and records them.</p>
+<aside>For model risk and audit: both parts keep the decision with people and leave a complete record of it.</aside>
+</section>
+</div><div class="wrap"><section id="vision" class="dark">
+<p class="eyebrow">Where this goes</p>
+<h2 class="title">The long-term goal is one pipeline from the inbox to an approved report</h2>
+<div class="steps">
+<div class="step"><p class="n">1</p><p>A request arrives and is read automatically</p></div>
+<div class="step"><p class="n">2</p><p>It is scoped, leveled, signed off and assigned</p></div>
+<div class="step"><p class="n">3</p><p>A Back Office case opens already filled from the attachments</p></div>
+<div class="step"><p class="n">4</p><p>The analyst reviews while Claude challenges the inputs</p></div>
+<div class="step"><p class="n">5</p><p>The approved report returns to the requester’s thread</p></div>
+</div>
+<div class="cols" style="margin-top:48px;gap:32px">
+<p class="lede" style="flex:1">The tracker’s timing data sets realistic deadlines and staffing by request level.</p>
+<p class="lede" style="flex:1">One audit trail runs from the first email to the approved report.</p>
+</div>
+<aside>Today steps 2 and 4 work as prototypes and the handoff between them is manual. The end state removes the manual handoff, not the people.</aside>
+</section>
+</div><div class="wrap"><section id="options">
+<p class="eyebrow">Merging the two</p>
+<h2 class="title">Better links between our platforms would let us merge the two parts</h2>
+<table class="grid">
+<tr><th>Option</th><th>What it unlocks</th><th>What it needs</th></tr>
+<tr><td class="name">A shared data bridge</td><td>Request details and files land in Snowflake, which the Back Office already reads, so cases open pre-filled</td><td>A sync job and an owner for the tables</td></tr>
+<tr><td class="name">Back Office as a hosted service</td><td>The Front Office hands a case to the Back Office directly, with no laptop step</td><td>An internal server and a service account for Claude on Bedrock</td></tr>
+<tr><td class="name">Claude Workspace connectors</td><td>The Back Office reads the mailbox and Drive itself, so Valor runs end to end as one</td><td>Approval for Claude’s Gmail, Drive and Sheets connectors</td></tr>
+<tr><td class="name">Gemini API access</td><td>The Front Office reads attachments with AI, so intake runs with no retyping</td><td>API access and clearance for deal data</td></tr>
+</table>
+<p class="note"><b>Proposal:</b> start with the data bridge, the smallest ask, and work toward a hosted service or connectors as the end state.</p>
+<aside>Rows run from the smallest ask to the largest. The bridge needs no new AI approvals; the last two depend on vendor and policy decisions.</aside>
+</section>
+</div><div class="wrap"><section id="next">
+<p class="eyebrow">Status and asks</p>
+<h2 class="title">Both parts of Valor are built as prototypes, and four decisions unlock the next phase</h2>
+<div class="status">
+<div class="done">
+<h3>Built, on mock data</h3>
+<ul>
+<li>Back Office: end-to-end valuation review with audit trail and maker-checker</li>
+<li>Front Office: tracker, sign-off, assignment and risk flags, tested</li>
+</ul>
+</div>
+<div class="asks">
+<h3>Decisions needed</h3>
+<ol>
+<li>Confirm the scope criteria and the definitions of levels 1 to 3</li>
+<li>Name the reviewers and the team lead who signs off</li>
+<li>Allow the Front Office script delegated access to the shared mailbox</li>
+<li>Choose which merge option to pursue, starting with the data bridge</li>
+</ol>
+</div>
+</div>
+<aside>Close on the asks. Each one is small, and together they move both parts from mock data to a pilot with the team.</aside>
+</section>
+</div>
+<script>
+function fit() { document.querySelectorAll('.wrap > section').forEach(function (s) { s.style.transform = 'scale(' + (s.parentElement.clientWidth / 1920) + ')'; }); }
+addEventListener('resize', fit); fit();
+</script>
+</body></html>

@@ -1,0 +1,63 @@
+/* Ledger look, shared with Valor and Cyber Credit Officer: paper, navy ink, one brass accent. */
+section { background: #F6F7F4; color: #14213D; font-family: 'Hanken Grotesk', Arial, sans-serif; padding: 128px; display: flex; flex-direction: column; }
+section.dark { background: #0E2A44; color: #F6F7F4; }
+section.tint { background: #ECEFF3; }
+
+.eyebrow { font-size: 24px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #8A6A1E; margin: 0 0 20px; }
+.dark .eyebrow { color: #D9B866; }
+h1 { font-family: 'Fraunces', Georgia, serif; font-weight: 400; font-size: 88px; line-height: 1.08; margin: 0; letter-spacing: -0.01em; }
+.title { font-family: 'Fraunces', Georgia, serif; font-weight: 400; font-size: 56px; line-height: 1.12; margin: 0 0 48px; color: #14213D; width: 1500px; letter-spacing: -0.01em; }
+.dark .title { color: #F6F7F4; }
+.lede { font-size: 32px; line-height: 1.4; color: #4A5568; margin: 0; }
+.dark .lede { color: #C7D3E0; }
+.byline { font-size: 26px; color: #C7D3E0; margin: 0; }
+.rule { width: 120px; height: 4px; background: #C9A24A; margin: 48px 0; }
+
+.cards { display: flex; gap: 32px; }
+.card { flex: 1; background: #FDFDFB; border: 1px solid #D8DEE6; border-top: 4px solid #004977; border-radius: 6px; padding: 36px 36px 40px; }
+.card.brass { border-top-color: #C9A24A; }
+.card h3 { font-size: 32px; font-weight: 700; margin: 0 0 16px; color: #14213D; }
+.card p { font-size: 26px; line-height: 1.45; color: #4A5568; margin: 0; }
+.card .kicker { font-size: 24px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #8A6A1E; margin: 0 0 12px; }
+
+.cols { display: flex; gap: 48px; }
+.col { flex: 1; background: #FDFDFB; border: 1px solid #D8DEE6; border-radius: 6px; padding: 40px 44px 44px; }
+.col.navy { border-left: 6px solid #004977; }
+.col.brass { border-left: 6px solid #C9A24A; }
+.col h3 { font-family: 'Fraunces', Georgia, serif; font-weight: 400; font-size: 48px; margin: 0 0 6px; color: #14213D; }
+.col .role { font-size: 26px; font-weight: 600; color: #004977; margin: 0 0 24px; }
+.col.brass .role { color: #8A6A1E; }
+.col ul { margin: 0; padding-left: 32px; }
+.col li { font-size: 26px; line-height: 1.45; color: #334155; margin-bottom: 14px; }
+.col .where { font-size: 24px; color: #5A6473; margin: 20px 0 0; padding-top: 18px; border-top: 1px solid #D8DEE6; }
+
+.grid { border-collapse: collapse; width: 100%; }
+.grid th { font-size: 24px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5A6473; text-align: left; padding: 0 28px 16px 0; border-bottom: 2px solid #14213D; }
+.grid td { font-size: 26px; line-height: 1.4; color: #334155; padding: 22px 28px 22px 0; border-bottom: 1px solid #D8DEE6; vertical-align: top; }
+.grid td.name { font-weight: 700; color: #14213D; width: 380px; }
+.grid td.no { color: #8A3B12; }
+
+.note { font-size: 28px; line-height: 1.4; color: #14213D; border-left: 4px solid #C9A24A; padding-left: 24px; margin: 40px 0 0; }
+.note b { font-weight: 700; }
+
+.steps { display: flex; gap: 0; margin: 8px 0 0; }
+.step { flex: 1; padding: 28px 28px 32px; background: #FDFDFB; border: 1px solid #D8DEE6; border-left: none; }
+.step:first-child { border-left: 1px solid #D8DEE6; border-radius: 6px 0 0 6px; }
+.step:last-child { border-radius: 0 6px 6px 0; }
+.step .n { font-family: 'Fraunces', Georgia, serif; font-size: 48px; color: #004977; margin: 0 0 12px; line-height: 1; }
+.step p { font-size: 26px; line-height: 1.4; color: #334155; margin: 0; }
+
+.status { display: flex; gap: 48px; }
+.status .done { flex: 1; }
+.status .asks { flex: 1.3; }
+.status h3 { font-size: 24px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #8A6A1E; margin: 0 0 20px; }
+.status ol, .status ul { margin: 0; padding-left: 36px; }
+.status li { font-size: 28px; line-height: 1.45; color: #334155; margin-bottom: 18px; }
+
+/* arrival motion: the finished look is the plain rule */
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+.cards > .card, .cols > .col, .steps > .step { animation: rise 480ms cubic-bezier(0.25, 1, 0.5, 1) both; }
+.cards > .card:nth-child(2), .cols > .col:nth-child(2), .steps > .step:nth-child(2) { animation-delay: 100ms; }
+.cards > .card:nth-child(3), .steps > .step:nth-child(3) { animation-delay: 200ms; }
+.cards > .card:nth-child(4), .steps > .step:nth-child(4) { animation-delay: 300ms; }
+.steps > .step:nth-child(5) { animation-delay: 400ms; }
