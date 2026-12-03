@@ -1,14 +1,20 @@
 """Local SQLite storage: cases, inputs, valuation runs, recommendations, reviews, reports and
 the audit log.
 
-The audit log is append-only (UPDATE and DELETE are refused by triggers) and hash-chained:
-each entry stores the hash of the previous one, so `verify_chain` detects any edit made
+The SQLite file is this laptop's working copy. Each case is also saved as one file in its folder under the
+shared case folder (`valor/casefiles.py`), which is how other laptops see it. Row ids are generated so that two
+laptops never hand out the same id, so a case can move between laptops unchanged.
+
+The audit log is append-only (UPDATE and DELETE are refused by triggers) and hash-chained per case:
+each entry stores the hash of the case's previous entry, so `verify_chain` detects any edit made
 outside the app."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -77,6 +83,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
   field TEXT, label TEXT, old_value TEXT, new_value TEXT, source_value TEXT, rationale TEXT,
   details JSON, prev_hash TEXT, hash TEXT
 );
+CREATE TABLE IF NOT EXISTS case_sync (
+  case_id TEXT PRIMARY KEY, shared_hash TEXT, shared_mtime REAL, synced_at TEXT, conflict JSON
+);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
   BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
@@ -87,15 +96,59 @@ MIGRATIONS = ["extras JSON", "opinion JSON"]
 
 _lock = threading.RLock()
 _initialized: set[str] = set()
+DIRTY: set[str] = set()          # cases changed on this laptop since they were last saved to the shared folder
+
+# Tables whose integer ids are generated here rather than by AUTOINCREMENT.
+ID_TABLES = {"valuation_runs", "recommendations", "reviews", "reports", "challenges", "transfers",
+             "workbook_versions", "case_documents", "deal_profiles", "audit_log"}
+_EPOCH_MS = 1735689600000        # 2025-01-01
+_last_id = 0
+
+
+def new_id() -> int:
+    """A row id no other laptop will hand out: milliseconds since 2025 x 4096 plus 12 random bits, increasing.
+    Stays below 2**53, so the browser reads it exactly."""
+    global _last_id
+    import secrets
+    import time
+    with _lock:
+        n = ((int(time.time() * 1000) - _EPOCH_MS) << 12) | secrets.randbits(12)
+        _last_id = n if n > _last_id else _last_id + 1
+        return _last_id
+
+
+_INSERT = re.compile(r"^\s*INSERT INTO (\w+) \(([^)]*)\) VALUES \(", re.I)
+
+
+def _with_id(sql: str, params):
+    m = _INSERT.match(sql)
+    if not m or m.group(1) not in ID_TABLES or "id" in [c.strip() for c in m.group(2).split(",")]:
+        return sql, params
+    if isinstance(params, dict):
+        return _INSERT.sub(lambda x: f"INSERT INTO {x.group(1)} (id, {x.group(2)}) VALUES (:id, ", sql, 1), {**params, "id": new_id()}
+    return _INSERT.sub(lambda x: f"INSERT INTO {x.group(1)} (id, {x.group(2)}) VALUES (?, ", sql, 1), (new_id(), *params)
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def cases_root():
+    """The shared case folder: one folder per case. PLACEHOLDER: point `storage.cases_dir` (or VALOR_CASES) at a
+    folder in the team's shared Google Drive, synced to each laptop. Blank keeps cases next to the SQLite file."""
+    from pathlib import Path
+
+    from valor.config import ROOT, settings
+    v = os.environ.get("VALOR_CASES") or settings()["storage"].get("cases_dir") or ""
+    p = Path(os.path.expanduser(v)) if v else db_path().parent / "cases"
+    p = p if p.is_absolute() else ROOT / p
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def case_dir(case_id: str, *sub: str):
-    """Files that belong to one case: underwriter uploads, workbook versions, loan documents."""
-    p = db_path().parent / "cases" / case_id
+    """Files that belong to one case: its saved record, uploads, workbook versions, loan documents, reports."""
+    p = cases_root() / case_id
     for part in sub:
         p = p / part
     p.mkdir(parents=True, exist_ok=True)
@@ -140,6 +193,7 @@ def one(sql: str, params=()) -> dict | None:
 
 
 def execute(sql: str, params=()) -> int:
+    sql, params = _with_id(sql, params)
     with conn() as c:
         cur = c.execute(sql, params)
         return cur.lastrowid
@@ -156,17 +210,18 @@ def _entry_hash(prev: str, e: dict) -> str:
 def audit(case_id: str, actor: str, event: str, *, field=None, label=None, old=None, new=None, source=None,
           rationale=None, details: dict | None = None) -> None:
     with conn() as c:
-        last = c.execute("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
+        last = c.execute("SELECT hash FROM audit_log WHERE case_id = ? ORDER BY id DESC LIMIT 1", (case_id,)).fetchone()
         prev = last["hash"] if last else "genesis"
-        e = {"case_id": case_id, "ts": now(), "actor": actor, "event": event, "field": field, "label": label,
+        e = {"id": new_id(), "case_id": case_id, "ts": now(), "actor": actor, "event": event, "field": field, "label": label,
              "old_value": None if old is None else str(old), "new_value": None if new is None else str(new),
              "source_value": None if source is None else str(source), "rationale": rationale,
              "details": json.dumps(details, default=str) if details else None}
         e["prev_hash"] = prev
         e["hash"] = _entry_hash(prev, e)
-        c.execute("INSERT INTO audit_log (case_id, ts, actor, event, field, label, old_value, new_value, source_value, "
-                  "rationale, details, prev_hash, hash) VALUES (:case_id, :ts, :actor, :event, :field, :label, :old_value, "
+        c.execute("INSERT INTO audit_log (id, case_id, ts, actor, event, field, label, old_value, new_value, source_value, "
+                  "rationale, details, prev_hash, hash) VALUES (:id, :case_id, :ts, :actor, :event, :field, :label, :old_value, "
                   ":new_value, :source_value, :rationale, :details, :prev_hash, :hash)", e)
+    DIRTY.add(case_id)
 
 
 def audit_trail(case_id: str | None = None) -> list[dict]:
@@ -175,10 +230,16 @@ def audit_trail(case_id: str | None = None) -> list[dict]:
     return rows("SELECT * FROM audit_log ORDER BY id")
 
 
-def verify_chain() -> dict:
-    prev, n = "genesis", 0
-    for e in rows("SELECT * FROM audit_log ORDER BY id"):
-        if e["prev_hash"] != prev or _entry_hash(prev, e) != e["hash"]:
+def verify_chain(case_id: str | None = None) -> dict:
+    """Every entry's hash must recompute, and every entry must point at an earlier entry (or genesis).
+    Entries made on two laptops at once can share a parent (a fork); that is reported, not an error."""
+    known, n, parents = {"genesis"}, 0, {}
+    for e in audit_trail(case_id):
+        if e["prev_hash"] not in known or _entry_hash(e["prev_hash"], e) != e["hash"]:
             return {"ok": False, "entries": n, "broken_at": e["id"]}
-        prev, n = e["hash"], n + 1
-    return {"ok": True, "entries": n, "head": prev[:12]}
+        known.add(e["hash"])
+        parents[e["prev_hash"]] = parents.get(e["prev_hash"], 0) + 1
+        n += 1
+    forks = sum(1 for k, v in parents.items() if v > 1 and k != "genesis")
+    head = rows("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1")
+    return {"ok": True, "entries": n, "forks": forks, "head": head[0]["hash"][:12] if head else ""}

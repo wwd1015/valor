@@ -8,8 +8,11 @@ app:
   units: millions                            # all money figures are USD millions
 
 storage:
-  sqlite_path: var/valor.db                  # cases, inputs, audit log, approvals
-  reports_dir: var/reports
+  sqlite_path: var/valor.db                  # this laptop's working copy: cases, inputs, audit log, approvals
+  # PLACEHOLDER: the shared case folder in the team's Google Drive, synced to each laptop by Google Drive for
+  # desktop. One folder per case holds its record (case.json), uploads, workbook versions, documents and reports.
+  # Blank keeps cases in var/cases. VALOR_CASES overrides it.
+  cases_dir: ""
   agent_runs_dir: var/agent_runs
 
 data:

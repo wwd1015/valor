@@ -195,7 +195,7 @@ def generate(case_id: str, template_id: str, actor: str, use_agent: bool = True)
     path = find_template(template_id)
     tmeta = template_meta(path)
     text = _render_md(path, f)
-    out_dir = path_setting("storage", "reports_dir") / case_id
+    out_dir = store.case_dir(case_id, "reports")
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = store.now().replace(":", "").replace("-", "")[:15]
     base = out_dir / f"{case_id}_{path.name.replace('.md.j2', '')}_{stamp}"

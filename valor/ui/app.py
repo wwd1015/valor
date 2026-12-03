@@ -11,6 +11,7 @@ from pathlib import Path
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from flask import Response, abort, send_file
 
+from valor import casefiles
 from valor import profile as profile_mod
 from valor import service, share, store
 from valor import transfer as transfer_mod
@@ -33,6 +34,28 @@ app = Dash(__name__, title="Valor", suppress_callback_exceptions=True, update_ti
 app.index_string = app.index_string.replace("<html>", '<html lang="en" data-theme="light">')
 server = app.server
 LAST_PARITY: dict = {}
+_LAST_PULL = [0.0]
+
+
+@server.after_request
+def _save_cases(resp):
+    """After every request, save the cases changed on this laptop to the shared case folder."""
+    if store.DIRTY:
+        try:
+            casefiles.flush()
+        except Exception:  # noqa: BLE001 - the next request tries again
+            pass
+    return resp
+
+
+def _pull_cases(force: bool = False) -> None:
+    """Read in cases changed on other laptops (at most every few seconds)."""
+    if force or time.time() - _LAST_PULL[0] > 3:
+        _LAST_PULL[0] = time.time()
+        try:
+            casefiles.pull()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _masthead():
@@ -117,6 +140,7 @@ def _case_id(path: str | None) -> str | None:
 @app.callback(Output("page", "children"), Input("url", "pathname"), Input("tick", "data"), Input("user", "value"))
 def route(path, _tick, uid):
     parts = (path or "/").strip("/").split("/")
+    _pull_cases()
     try:
         if parts[0] == "case" and len(parts) >= 2:
             return case_page.render(parts[1], parts[2] if len(parts) > 2 else "intake", uid)
@@ -277,6 +301,10 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             transfer_mod.decide(int(tid), fld, decision, uid, value=None if val in (None, "") else float(val),
                                 note=fields.get(f"tp-note:{fld}") or "")
             msg = {"accept": "Proposal accepted.", "edit": "Value entered.", "reject": "Proposal rejected."}[decision]
+        elif name.startswith("case-keep:"):
+            _, ccid, key = name.split(":", 2)
+            service.resolve_case_conflict(ccid, key, uid)
+            msg = "Version kept. The other version is in the case's history folder; its audit entries are kept."
         elif name == "rq-merge":
             r = service.merge_tracker_conflicts(uid)
             bits = [f"{len(r['added'])} added", f"{len(r['renumbered'])} renumbered", f"{len(r['updated'])} updated from the copy",
