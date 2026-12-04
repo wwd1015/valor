@@ -536,3 +536,22 @@ input.inp.small { padding: 5px 8px; font-size: 0.8125rem; }
 .findings-md ul { margin: 0 0 4px 18px; padding: 0; }
 .findings-md li { margin: 3px 0; font-size: 0.875rem; line-height: 1.5; }
 .row-muted td { color: var(--ink-400); }
+
+/* Inputs: chosen folder and files Valor cannot read */
+.folder-chosen { display: flex; flex-direction: column; gap: 2px; }
+.folder-chosen .strong { font-size: 0.9375rem; }
+.file-warn { margin-top: 6px; color: var(--warn-fg); max-width: 46ch; line-height: 1.4; }
+.row-hl td { background: var(--primary-50, #eef4f8); font-weight: 600; }
+
+/* Transfer: checks before writing */
+.check-list { display: flex; flex-direction: column; gap: 8px; }
+.check-item { border: 1px solid var(--ink-200); border-left: 3px solid var(--ink-300); border-radius: var(--radius); padding: 10px 14px; background: var(--white); }
+.check-item.block { border-left-color: var(--bad-fg); }
+.check-item.decide { border-left-color: var(--warn-fg); }
+.check-item.done { border-left-color: var(--ok-fg); }
+
+/* Form rows: fields and buttons on one line share a bottom edge and a 36px control height */
+.btn-row > .field { margin-bottom: 0; }
+.btn-row .inp:not(textarea), .btn-row .Select-control, .btn-row > .btn:not(.small),
+.btn-row > div > .btn:not(.small) { height: 36px; box-sizing: border-box; }
+.panel.notice-panel { border-color: var(--warn-border); background: var(--warn-bg); }

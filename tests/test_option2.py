@@ -15,9 +15,20 @@ DOCS = ROOT / "data" / "mock" / "loan_docs" / "D-1001"
 
 @pytest.fixture
 def case():
-    cid = service.create_case("D-1001", "performing", "a.chen")
-    service.pull_data(cid, "a.chen")
-    return cid
+    return service.create_case("D-1001", "performing", "a.chen")
+
+
+def write_workbook(cid, tid, actor="a.chen"):
+    """Market data pulled and confirmed, every flagged item confirmed, then the transfer is written."""
+    if not service.market_state(cid):
+        service.pull_market(cid, actor)
+    if not service.market_state(cid).get("confirmed_at"):
+        service.confirm_market(cid, actor)
+    t = transfer.preview(tid, actor)
+    for c in transfer.plan(t, service.get_case(cid))["checks"]:
+        if c["severity"] == "decide" and not c.get("ack"):
+            transfer.acknowledge(tid, c["id"], actor, "Checked for the test.")
+    return transfer.finalize(tid, actor)
 
 
 def _start(cid, name):
@@ -53,12 +64,14 @@ def test_decisions_need_notes_and_finalize_writes_the_template(case):
         transfer.decide(t["id"], "tax_rate", "edit", "a.chen", value=0.25, note="")
     t = transfer.decide(t["id"], "tax_rate", "edit", "a.chen", value=0.25, note="Audited FY2025 statements")
     assert t["status"] == "ready"
-    t = transfer.finalize(t["id"], "a.chen")
+    t = write_workbook(case, t["id"])
     ws = load_workbook(t["output_path"])["Inputs"]
     assert ws["C4"].value == pytest.approx(402.0) and ws["C5"].value == pytest.approx(56.68)
     assert "Harbor Point Logistics" in ws["A1"].value
     w = t["result"]["written"]
-    assert len(w["underwriter"]) == 15 and len(w["template"]) == 0
+    assert len(w["underwriter"]) == 23 and not w["template"]            # the file's figures and its DCF inputs
+    assert {x["input"] for x in w["default"]} == {"private_discount", "w_dcf", "w_comps", "w_txn"}
+    assert [x["range"] for x in w["peers"]] == ["Comps!A3:C9", "Precedents!A3:C8"]
     events = [e["event"] for e in store.audit_trail(case)]
     assert events.count("transfer_accept") == 3 and "transfer_edit" in events and "transfer_finalized" in events
 
@@ -81,10 +94,11 @@ def test_unknown_template_version_is_refused(case, tmp_path):
 
 def test_versions_show_changes_and_final_carries_inputs_into_the_case(case, tmp_path):
     t = _start(case, "D-1001_UW-FIN_v1.xlsx")
-    t = transfer.finalize(t["id"], "a.chen")
+    t = write_workbook(case, t["id"])
     v0 = Path(t["output_path"])
     v1 = versions.upload(case, "v1.xlsx", v0.read_bytes(), "As transferred", "a.chen")
-    assert v1["changes"]["first"] and v1["outputs"]["conclusion.mid"] > 0
+    assert v1["changes"]["since"] == 0 and not v1["changes"]["inputs"]   # compared with the workbook as transferred
+    assert v1["outputs"]["conclusion.mid"] > 0
     wb = load_workbook(v0)
     wb["Inputs"]["C6"] = 0.05
     wb["Comps"]["C12"] = 9.0
@@ -97,11 +111,11 @@ def test_versions_show_changes_and_final_carries_inputs_into_the_case(case, tmp_
     mid = next(o for o in v2["changes"]["outputs"] if o["key"] == "conclusion.mid")
     assert mid["delta"] < 0
     f = versions.mark_final(v2["id"], "a.chen", "Reflects the slower automation timeline")
-    assert set(f["applied"]) == {"g_y1", "comps_mid"}
+    assert {"g_y1", "comps_mid"} <= set(f["applied"])        # comps_mid is set for the first time, from Excel
     vals = service.input_values(case)
     assert vals["g_y1"] == pytest.approx(0.05) and vals["comps_mid"] == pytest.approx(9.0)
     adj = {a["key"]: a for a in service.adjustments(case)}
-    assert "Workbook v2 (final)" in adj["g_y1"]["rationale"]
+    assert set(adj) == {"g_y1", "comps_mid"} and "Workbook v2 (final)" in adj["g_y1"]["rationale"]
     service.run_valuation(case, "a.chen")                   # the engine still runs on the carried inputs
     wbk = findings.build(case, "a.chen")["workbook"]
     assert wbk["version"] == 2 and wbk["mid"] == pytest.approx(v2["outputs"]["conclusion.mid"])  # official figures
@@ -135,7 +149,9 @@ def test_profile_edits_are_logged_and_reach_the_memo(case):
     profile.edit_point(case, "risks", 0, "Freight volumes follow industrial production.", "a.chen", "Plainer wording")
     assert profile.current(case)["sections"]["risks"]["points"][0]["text"].startswith("Freight volumes follow")
     assert any(e["event"] == "profile_edited" for e in store.audit_trail(case))
-    service.run_valuation(case, "a.chen")
+    t = write_workbook(case, _start(case, "D-1001_UW-FIN_v1.xlsx")["id"])
+    v = versions.upload(case, "v1.xlsx", Path(t["output_path"]).read_bytes(), "As transferred", "a.chen")
+    versions.mark_final(v["id"], "a.chen", "Nothing to change")          # runs the engine check
     f = findings.build(case, "a.chen")
     names = [s["name"] for s in f["deal_profile"]]
     assert "Industry and company risks" in names

@@ -31,7 +31,7 @@ def _ts(s: str | None) -> str:
 
 def _upload(name: str, label: str, multiple: bool = False, primary: bool = False):
     return dcc.Upload(id={"type": "upload", "name": name}, children=html.Span(label), multiple=multiple,
-                      className="btn primary" if primary else "btn small", style={"display": "inline-flex"})
+                      className="btn primary" if primary else "btn", style={"display": "inline-flex"})
 
 
 # ── rail ─────────────────────────────────────────────────────────────

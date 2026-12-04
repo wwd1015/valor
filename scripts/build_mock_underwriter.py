@@ -35,7 +35,8 @@ BOLD = Font(bold=True)
 
 def tables():
     return {n: pd.read_csv(MOCK / f"{n}.csv") for n in
-            ("deal_facility", "borrower", "fin_statement_annual", "fin_projection", "balance_sheet_assets")}
+            ("deal_facility", "borrower", "fin_statement_annual", "fin_projection", "balance_sheet_assets",
+             "first_line_valuation", "capital_structure")}
 
 
 def deal_info(t, deal_id):
@@ -44,9 +45,45 @@ def deal_info(t, deal_id):
     return d, b
 
 
-def underwriter_workbook(deal_id: str, path: Path, edited: bool = False) -> None:
+def dcf_assumptions(t, d, b) -> dict | None:
+    """The underwriter's DCF inputs: market values as of the valuation date, the first line's terminal growth."""
+    if d["risk_status"] != "Performing":
+        return None
+    rates = pd.read_csv(MOCK / "mkt_rates.csv").set_index("metric")["value"]
+    sp = pd.read_csv(MOCK / "mkt_sector_params.csv").set_index("sector").loc[b["sector"]]
+    fl = t["first_line_valuation"].set_index("deal_id").loc[d.name]
+    return {"Risk-free rate": float(rates["ust_10y"]), "Equity risk premium": float(rates["equity_risk_premium"]),
+            "Unlevered beta": float(sp["unlevered_beta"]), "Size premium": float(sp["size_premium"]),
+            "Target debt / capital": float(sp["target_debt_to_cap"]),
+            "Pre-tax cost of debt": float(rates[f"cost_of_debt_{b['rating_bucket']}"]),
+            "Terminal growth": float(fl["terminal_growth"]), "Net working capital % of revenue growth": 0.10}
+
+
+# The first line's model discounts mid-year for this deal; the bank's template discounts at year end. Its DCF value
+# is therefore higher than the replica: the mismatch the replication check is there to catch.
+MID_YEAR = {"D-1001": 1.025}
+
+
+def dcf_results(path: Path, deal_id: str) -> tuple[float, float]:
+    """WACC and DCF value (USD thousands) the underwriter's model shows: the bank's template run on its inputs."""
+    from openpyxl import load_workbook as lw
+
+    from valor import transfer
+    wb = lw(path, data_only=True)
+    info = transfer.identify(wb)
+    m = info["map"]
+    fields = {k: transfer.read_field(wb, k, m["fields"][k], m.get("label_column", "A")) for k in m["needs"]["performing"]
+              if not k.startswith("uw_wacc") and k != "uw_dcf_value"}
+    targets = transfer.compute_targets(fields, m["targets"]["performing"])
+    out = transfer.replicate(targets, "performing", OUT_UW / f"_replica_{deal_id}.xlsx")
+    (OUT_UW / f"_replica_{deal_id}.xlsx").unlink()
+    return out["dcf.wacc"], out["dcf.mid"] * 1000 * MID_YEAR.get(deal_id, 1.0)
+
+
+def underwriter_workbook(deal_id: str, path: Path, edited: bool = False, dcf: tuple | None = None) -> None:
     t = tables()
     d, b = deal_info(t, deal_id)
+    d.name = deal_id
     fin = t["fin_statement_annual"][t["fin_statement_annual"].borrower_id == d["borrower_id"]].sort_values("fiscal_year")
     proj = t["fin_projection"][(t["fin_projection"].borrower_id == d["borrower_id"]) &
                                (t["fin_projection"].case == "Management")].sort_values("year")
@@ -124,6 +161,57 @@ def underwriter_workbook(deal_id: str, path: Path, edited: bool = False) -> None
         row = assets[assets.asset_class == key]
         if len(row):
             bs.cell(row=4 + i, column=2, value=round(float(row.book_value.iloc[0]) * k, 0))
+    # the facility and the first line's valuation: facts about the deal live in the input file
+    fl = t["first_line_valuation"].set_index("deal_id")
+    fl = fl.loc[deal_id] if deal_id in fl.index else None
+    fa = wb.create_sheet("Facility")
+    fa["A1"] = f"{b['borrower_name']} · {d['facility_name']} · USD thousands"
+    fa["A1"].font = BOLD
+    fa["A3"], fa["B3"] = "Item", "Value"
+    facility = [("Commitment", round(float(d.commitment_musd) * k)), ("Outstanding", round(float(d.outstanding_musd) * k)),
+                ("Effective interest rate", float(d.effective_rate))]
+    for i, (label, v) in enumerate(facility):
+        fa.cell(row=4 + i, column=1, value=label)
+        fa.cell(row=4 + i, column=2, value=v)
+    fa["A8"] = f"First-line valuation ({d['first_line_method']})"
+    fa["A8"].font = BOLD
+
+    def num(col, scale=1.0):
+        if fl is None or pd.isna(fl[col]):
+            return None
+        return round(float(fl[col]) * scale, 4)
+    first = [("Concluded value", round(float(d.first_line_value_musd) * k)), ("EBITDA used", num("ebitda_used", k)),
+             ("EV / EBITDA multiple", num("multiple_used")), ("Revenue growth year 1", num("growth_y1")),
+             ("Recovery of exposure", num("recovery_pct"))]
+    for i, (label, v) in enumerate(first):
+        fa.cell(row=9 + i, column=1, value=label)
+        if v is not None:
+            fa.cell(row=9 + i, column=2, value=v)
+
+    assume = dcf_assumptions(t, d, b)
+    if assume:
+        ds = wb.create_sheet("DCF")
+        ds["A1"] = f"{b['borrower_name']} · discounted cash flow · underwriting case"
+        ds["A1"].font = BOLD
+        ds["A3"], ds["B3"] = "Assumption", "Value"
+        for i, (label, v) in enumerate(assume.items()):
+            ds.cell(row=4 + i, column=1, value=label)
+            ds.cell(row=4 + i, column=2, value=v)
+        ds["A13"], ds["A14"] = "WACC", "DCF enterprise value"
+        if dcf:
+            ds["B13"], ds["B14"] = round(dcf[0], 6), round(dcf[1], 0)
+        ds["A16"] = "Discounting: " + ("mid-year convention" if deal_id in MID_YEAR else "end of year")
+
+    cs = wb.create_sheet("Capital structure")
+    cs["A1"] = f"{b['borrower_name']} · claims by priority · USD thousands"
+    cs["A1"].font = BOLD
+    for j, h in enumerate(("Claim", "Priority", "Amount", "Bank share", "Secured")):
+        cs.cell(row=3, column=1 + j, value=h).font = BOLD
+    claims = t["capital_structure"][t["capital_structure"].borrower_id == d["borrower_id"]].sort_values(["priority", "claim_id"])
+    for i, c in enumerate(claims.itertuples()):
+        for j, v in enumerate((c.claim_class, int(c.priority), round(float(c.amount_musd) * k), float(c.bank_share),
+                               "Yes" if str(c.secured).lower() == "true" else "No")):
+            cs.cell(row=4 + i, column=1 + j, value=v)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
 
@@ -225,7 +313,9 @@ def write_pdf(path: Path, pages: list[list[str]]) -> None:
 
 def main() -> None:
     underwriter_workbook("D-1001", OUT_UW / "D-1001_UW-FIN_v1.xlsx")
-    underwriter_workbook("D-1001", OUT_UW / "D-1001_UW-FIN_v1_edited.xlsx", edited=True)
+    dcf = dcf_results(OUT_UW / "D-1001_UW-FIN_v1.xlsx", "D-1001")
+    underwriter_workbook("D-1001", OUT_UW / "D-1001_UW-FIN_v1.xlsx", dcf=dcf)
+    underwriter_workbook("D-1001", OUT_UW / "D-1001_UW-FIN_v1_edited.xlsx", edited=True, dcf=dcf)
     underwriter_workbook("D-2001", OUT_UW / "D-2001_UW-FIN_v1.xlsx")
     names = {"D-1001": "Harbor Point Logistics", "D-2001": "Ironvale Manufacturing"}
     for deal, secs in MEMO.items():
@@ -260,6 +350,8 @@ def deal_folders() -> None:
         shutil.rmtree(d)
     d.mkdir(parents=True)
     underwriter_workbook("D-1003", d / "Bluepeak UW model.xlsx")
+    dcf = dcf_results(d / "Bluepeak UW model.xlsx", "D-1003")
+    underwriter_workbook("D-1003", d / "Bluepeak UW model.xlsx", dcf=dcf)
     (d / "call notes.txt").write_text("Call with the relationship manager (MOCK).\n\nSponsor expects ARR growth near 20% "
                                       "next year. Renewal rates are stable. No covenant concerns raised.\n")
     (d / "kickoff.pptx").write_bytes(b"PK MOCK presentation placeholder")

@@ -1,4 +1,4 @@
-"""The Excel-first case flow: Inputs, Extract, Output workbook, Versions, Findings.
+"""The Excel-first case flow: Inputs, Extract, Market data, Transfer to workbook, Interim valuations, Findings.
 
 The valuation and the challenge happen in Excel. Valor gathers the files, extracts a standard deal profile,
 fills the officer's workbook, reads every version saved after that, and drafts the preliminary findings from the
@@ -6,6 +6,8 @@ final version for stakeholders to confirm.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from dash import dcc, html
 
@@ -53,11 +55,24 @@ def rail_state(case: dict, step: str) -> tuple[str, str]:
         if tr["status"] != "ready" and not tr["finalized_at"]:
             return ({"review": "decide", "blocked": "blocked"}.get(tr["status"], ""), "todo")
         return ("", "done")
-    if step == "output":
+    if step == "market":
+        if not st.get("confirmed_at"):
+            return ("", "")
+        mk = case["extras"].get("market") or {}
+        if mk.get("confirmed_at"):
+            return (f"as of {mk.get('as_of')}", "done")
+        return ("confirm" if mk else "pull", "todo")
+    if step == "transfer":
         tr = transfer.latest(cid)
         if not tr:
             return ("", "")
-        return ("", "done") if tr["finalized_at"] else ("write", "todo")
+        if tr["finalized_at"]:
+            return ("", "done")
+        p = transfer.plan(tr, case)
+        if any(c["severity"] == "block" for c in p["checks"]):
+            return ("waiting", "")
+        n = sum(1 for c in p["checks"] if c["severity"] == "decide" and not c.get("ack"))
+        return (f"{n} to confirm" if n else "write", "todo")
     if step == "versions":
         vs = versions.list_versions(cid)
         if versions.final(cid):
@@ -88,19 +103,33 @@ def inputs_step(case, t, uid, ctx):
     head = step_head("Inputs", [tip("Everything the case starts from. Point Valor at the deal's folder in your synced "
                                     "Google Drive (preferred), or upload files one by one. Valor recognizes each file; "
                                     "correct a type or leave a file out, then confirm.")])
+    chosen = st.get("folder")
+    if chosen:
+        where = html.Div([html.Span("Deal folder", className="mini-label"),
+                          html.Div([html.Span(Path(chosen).name or chosen, className="strong"), tip(chosen)],
+                                   className="chips")], className="folder-chosen")
+    else:
+        where = html.Span("No folder chosen yet.", className="muted small")
+    if ed and not inputs.picker_available():      # no system dialog on this computer: type the path instead
+        where = html.Div([html.Label("Deal folder path"),
+                          dcc.Input(id=field("in-folder"), value=chosen or "", className="inp",
+                                    placeholder="the deal's folder in your synced Google Drive",
+                                    style={"minWidth": "380px"})], className="field")
+    pick = act("in-pick") if inputs.picker_available() else act("in-folder")
     folder = html.Div([
-        html.Div([html.Label("Deal folder"),
-                  dcc.Input(id=field("in-folder"), value=st.get("folder") or "", className="inp",
-                            placeholder="e.g. ~/Library/CloudStorage/GoogleDrive-…/Shared drives/Valuations/D-1001",
-                            disabled=not ed, style={"minWidth": "420px"})], className="field", style={"flex": "1"}),
-        html.Button("Scan folder", id=act("in-folder"), className="btn primary" if not files else "btn") if ed else None,
-        html.Button("Rescan", id=act("in-scan"), className="btn small") if ed and files else None,
-        html.Span("or", className="muted small") if ed else None,
-        option2._upload("inp", "Upload files", multiple=True) if ed else None,
-    ], className="btn-row", style={"alignItems": "flex-end", "flexWrap": "wrap"})
+        html.Div(where, style={"flex": "1", "minWidth": "200px"}),
+        html.Div([
+            html.Button("Change folder…" if chosen else "Choose folder…", id=pick,
+                        className="btn" if files else "btn primary"),
+            html.Button("Rescan", id=act("in-scan"), className="btn") if files else None,
+            html.Span("or", className="muted small"),
+            option2._upload("inp", "Upload files", multiple=True),
+        ], className="btn-row") if ed else None,
+    ], className="btn-row", style={"justifyContent": "space-between"})
     ways = section("Where the files are", folder,
-                   tip_text="The folder is read where it is; nothing in it is changed. Uploaded files are kept in the "
-                            "case's inputs folder in the shared case folder.")
+                   tip_text="Choose the deal's folder in your synced Google Drive; it opens your computer's folder "
+                            "window. The folder is read where it is; nothing in it is changed. Uploaded files are kept "
+                            "in the case's inputs folder in the shared case folder.")
     if not files:
         return html.Div([head, ways, empty_state("No files yet. Point at the deal's folder or upload the files.")])
 
@@ -123,11 +152,17 @@ def inputs_step(case, t, uid, ctx):
                                  style={"minWidth": "190px"}) if ed else inputs.KINDS.get(f["kind"], f["kind"])),
             html.Td([html.Div(f["detail"], className="small"),
                      html.Div(f"set by {who(f['kind_by'])}" if f.get("kind_by") else f"recognized by {f['how']}",
-                              className="muted small")]),
+                              className="muted small"),
+                     html.Div([badge("needs converting" if f["kind"] == "unsupported" else "check", "warn"),
+                               html.Span(f" {f['warn']}", className="small")], className="file-warn") if f.get("warn") else None,
+                     html.Div(f["note"], className="muted small") if f.get("note") else None]),
         ], className="" if f["include"] else "row-muted"))
     tbl = html.Div(html.Table([html.Thead(html.Tr([html.Th("Use"), html.Th("File"), html.Th("Type"), html.Th("What Valor found")])),
                                html.Tbody(rows)], className="tbl"), className="tbl-wrap")
-    blocks = [head, ways, stat, section("Files", tbl, tip_text="Spreadsheets are recognized by their layout (the input "
+    warned = [f for f in files if f.get("warn")]
+    fix = notice([html.B(f"{len(warned)} file(s) Valor cannot read as they are. "),
+                  "Fix them (the line under each says how) and rescan, or leave them out."], "accent") if warned else None
+    blocks = [head, ways, stat, fix, section("Files", tbl, tip_text="Spreadsheets are recognized by their layout (the input "
                                         "workbook's template and version, or the valuation workbook's tabs); documents by "
                                         "words in their name or first pages. Scanned pages are read with OCR in Extract.")]
     new = [f for f in files if f.get("new")]
@@ -151,16 +186,20 @@ def inputs_step(case, t, uid, ctx):
 
 # ── 2 Extract ────────────────────────────────────────────────────────
 
-def _review_facts(case) -> html.Div:
+def _review_facts(case, tr) -> html.Div:
+    """Facts about the deal, from the input file (the request's values until it has been read)."""
     d = case["deal"]
-    fl = case["extras"].get("first_line") or {}
+    r = (tr or {}).get("result") or {}
+    facts, fl = r.get("deal_facts") or {}, r.get("first_line") or {}
+    cap = r.get("capital") or {}
+    fv = lambda k: facts.get(k, d.get(k))  # noqa: E731
     cards = [
         html.Div([html.Div("Review", className="mini-label"), html.Div(d.get("request_type"), className="card-title"),
                   html.Div(f"Due {d.get('review_due')} · {d.get('risk_status')}", className="card-metric")], className="card"),
-        html.Div([html.Div("Exposure", className="mini-label"), html.Div(money(d.get("commitment_musd")), className="big"),
-                  html.Div(f"{money(d.get('outstanding_musd'))} drawn · {d.get('lien_position')}", className="card-metric")],
-                 className="card"),
-        html.Div([html.Div("First-line value", className="mini-label"), html.Div(money(d.get("first_line_value_musd")), className="big"),
+        html.Div([html.Div("Exposure", className="mini-label"), html.Div(money(fv("commitment_musd")), className="big"),
+                  html.Div(f"{money(fv('outstanding_musd'))} drawn · rate {fmt(fv('effective_rate'), 'pct')}",
+                           className="card-metric")], className="card"),
+        html.Div([html.Div("First-line value", className="mini-label"), html.Div(money(fv("first_line_value_musd")), className="big"),
                   html.Div(d.get("first_line_method"), className="card-metric")], className="card accent"),
     ]
     if fl:
@@ -171,13 +210,20 @@ def _review_facts(case) -> html.Div:
             rows.append(("Recovery", fmt(fl["recovery_pct"], "pct")))
         cards.append(html.Div([html.Div("First-line assumptions", className="mini-label"),
                                html.Dl([x for k, v in rows for x in (html.Dt(k), html.Dd(v))], className="card-dl")], className="card"))
-    return section("Review facts", html.Div(cards, className="cards"),
-                   tip_text="From the bank's deal record and the first line's valuation package. PLACEHOLDER: a mock feed "
-                            "stands in for the loan system; with no feed, these come from the request and the documents.")
+    if cap.get("claims"):
+        bank = [c for c in cap["claims"] if c["bank_share"] > 0]
+        cards.append(html.Div([html.Div("Capital structure", className="mini-label"),
+                               html.Dl([x for c in cap["claims"] for x in (
+                                   html.Dt(f"P{c['priority']} {c['claim_class']}" + (" (bank)" if c in bank else "")),
+                                   html.Dd(money(c["amount_musd"])))], className="card-dl"),
+                               html.Div(f"debt ahead of the bank {money(facts.get('debt_ahead'))}", className="card-metric")],
+                              className="card"))
+    src = (f"From {tr['filename']}: the Facility and Capital structure sheets, read by the template's cell map."
+           if facts else "From the request, until the input workbook is read.")
+    return section("Review facts", html.Div(cards, className="cards"), tip_text=src)
 
 
 def extract_step(case, t, uid, ctx):
-    from valor.ui.pages.case import _data_viewer
     cid = case["id"]
     ed = _editable(case)
     st = service.input_state(cid)
@@ -188,9 +234,11 @@ def extract_step(case, t, uid, ctx):
     prof = profile.current(cid)
     run_btn = html.Button("Run extraction" if not tr else "Run again", id=act("ex-run"),
                           className="btn primary" if not tr else "btn small") if ed else None
-    head = step_head("Extract", [tip("Rules read the input workbook by its template's cell map. Claude suggests a cell "
-                                     "only where a row moved, and you decide. Documents are read (OCR for scanned pages) "
-                                     "into a fixed deal profile whose every point is checked against its quote.")], run_btn)
+    head = step_head("Extract", [tip("Reads only this case's files. Rules read the input workbook by its template's cell "
+                                     "map: financials, projections, the facility, the first line's valuation and the "
+                                     "capital structure. Claude suggests a cell only where a row moved, and you decide. "
+                                     "Documents are read (OCR for scanned pages) into a fixed deal profile whose every "
+                                     "point is checked against its quote. Market data is on its own tab.")], run_btn)
     if not tr and not prof:
         used = [f for f in st["files"] if f["include"]]
         return html.Div([head, empty_state(f"Ready to read {len(used)} file(s): "
@@ -204,68 +252,212 @@ def extract_step(case, t, uid, ctx):
                  ("To decide", str(n_open), "proposals", "warn" if n_open else ""),
                  ("Blocked", str(n_block), "transfer stops", "bad" if n_block else ""),
                  ("Deal profile", f"{found} of {len(profile.SECTIONS)}", "sections found in the documents")])
-    blocks = [head, stat, _review_facts(case)]
+    blocks = [head, stat, _review_facts(case, tr)]
     if tr:
         blocks.append(option2._transfer_panel(case, tr, ed, mode="extract"))
     blocks += option2.documents_step(case, t, uid, ctx, profile_only=True)
-    if case["data_pulled_at"]:
-        blocks.append(html.Details([html.Summary("Bank data used to fill gaps (market data, rates)"),
-                                    _data_viewer(case, t)], className="fold", style={"marginTop": "12px"}))
     if tr and tr["status"] == "ready":
-        blocks.append(_next("Output workbook", f"/case/{cid}/output"))
+        blocks.append(_next("Market data", f"/case/{cid}/market"))
     return html.Div(blocks)
 
 
-# ── 3 Output workbook ────────────────────────────────────────────────
+# ── 4 Transfer to workbook ───────────────────────────────────────────
 
-def output_step(case, t, uid, ctx):
+SEV = {"block": ("Fix first", "bad"), "decide": ("Confirm", "warn"), "info": ("Note", "")}
+SOURCE_ORDER = ["input file", "market data", "template default", "not set"]
+
+
+def _checks_panel(tr, p, ed) -> html.Div:
+    items = []
+    for c in sorted(p["checks"], key=lambda c: ["block", "decide", "info"].index(c["severity"])):
+        label, tone = SEV[c["severity"]]
+        body = [html.Div([badge(label, tone), html.Span(c["title"], className="strong")], className="chips"),
+                html.Div(c["detail"], className="small", style={"marginTop": "4px"})]
+        if c["severity"] == "block" and c.get("href"):
+            body.append(dcc.Link("Go there →", href=c["href"], className="small"))
+        if c["severity"] == "decide":
+            if c.get("ack"):
+                a = c["ack"]
+                body.append(html.Div([badge("confirmed", "good"),
+                                      html.Span(f" {who(a['by'])} · {_ts(a['at'])}: {a['note']}", className="muted small")],
+                                     className="chips", style={"marginTop": "6px"}))
+            elif ed and not tr["finalized_at"]:
+                body.append(html.Div([
+                    dcc.Input(id=field(f"ack:{c['id']}"), className="inp", placeholder="Why it is fine (goes to the audit trail)",
+                              style={"minWidth": "360px", "flex": "1"}),
+                    html.Button("Confirm", id=act(f"tp-ack:{tr['id']}:{c['id']}"), className="btn")],
+                    className="btn-row", style={"marginTop": "8px"}))
+        items.append(html.Div(body, className=f"check-item {c['severity']}" + (" done" if c.get("ack") else "")))
+    n_block = sum(1 for c in p["checks"] if c["severity"] == "block")
+    n_open = sum(1 for c in p["checks"] if c["severity"] == "decide" and not c.get("ack"))
+    right = badge("ready to write", "good") if p["ready"] else badge(
+        ", ".join(x for x in (f"{n_block} to fix" if n_block else "", f"{n_open} to confirm" if n_open else "") if x), "warn")
+    return section("Check before writing", html.Div(items, className="check-list"), right=right,
+                   tip_text="Valor stops on anything it cannot do safely (Fix first), and asks you to confirm anything a "
+                            "person should look at (Confirm). Each confirmation and its note goes to the audit trail.")
+
+
+def _cell_table(p, done=None) -> html.Div:
+    rows = sorted(p["rows"], key=lambda r: (SOURCE_ORDER.index(r["source"]) if r["source"] in SOURCE_ORDER else 9))
+    bad = {m["input"] for m in (done or {}).get("mismatches", [])}
+    out = []
+    for r in rows:
+        how = r["origin"]
+        status = None
+        if done is not None:
+            status = badge("differs", "bad") if r["input"] in bad else badge("checked", "good") if r["value"] is not None else None
+        elif r.get("flag"):
+            status = badge(r["flag"], "warn")
+        elif not r["write"] and r["source"] == "market data":
+            status = badge("formula", "")
+        out.append({"cell": r["cell"], "input": r["label"], "value": fmt(r["value"], r["unit"]) if r["value"] is not None else "—",
+                    "source": r["source"].capitalize(), "how": how, "status": status})
+    return table([("cell", "Workbook cell", ""), ("input", "Input", ""), ("value", "Value", "num"), ("source", "From", ""),
+                  ("how", "How", ""), ("status", "", "")], out,
+                 row_class=lambda r: "row-muted" if r["value"] == "—" else "")
+
+
+def _peer_block(p) -> html.Div | None:
+    if not p["peers"]:
+        return None
+    rows = []
+    for x in p["peers"]:
+        names = ", ".join(str(r.get("company_name") or r.get("target") or r.get("ticker")) for r in x["rows"])
+        rows.append({"range": x["range"], "what": x["title"], "n": f"{len(x['rows'])} of {x['n_rows']} rows",
+                     "names": names or "—", "cleared": f"{x['cleared']} emptied" if x["cleared"] else "—"})
+    return section("Peer lists pasted into the workbook", table(
+        [("range", "Range", ""), ("what", "List", ""), ("n", "Peers", ""), ("names", "Which", ""), ("cleared", "Rows left over", "")],
+        rows), tip_text="The workbook works out the percentiles with formulas over these lists, so Valor pastes the peers "
+                        "you kept (in the workbook's column order) and leaves the formulas alone.")
+
+
+def _claims_block(p) -> html.Div | None:
+    if not p["claims"]:
+        return None
+    return section("Claims written into the waterfall", table(
+        [("cell", "Workbook cell", ""), ("slot", "Workbook row", ""), ("label", "Claim in the file", ""),
+         ("value", "Amount", "num"), ("origin", "From", "")],
+        [{**c, "value": money(c["value"])} for c in p["claims"]]),
+        tip_text="Matched to the workbook's waterfall rows by priority order.")
+
+
+def _restart_panel(case, tr, ed) -> html.Div | None:
+    """Transfer again: only before the first interim valuation, which is compared with this workbook."""
+    if not ed or versions.list_versions(case["id"]):
+        return None
+    mk = case["extras"].get("market") or {}
+    changed = mk.get("confirmed_at") and tr["finalized_at"] and mk["confirmed_at"] > tr["finalized_at"]
+    old = not tr["result"].get("previewed")
+    why = ("The market data was confirmed after this workbook was written, so it is not in the workbook." if changed else
+           "This workbook was written by an earlier version of Valor, without the preview and checks." if old else
+           "If something changed since the workbook was written, transfer again.")
+    return html.Div([
+        html.H3("Transfer again", className="panel-title"),
+        html.P(why + " A new transfer re-reads the input file, carries over your decisions on the same cells, and is "
+               "previewed before it is written. Possible until the first interim valuation is uploaded.", className="small"),
+        html.Div([dcc.Input(id=field("tp-restart-why"), className="inp", placeholder="Why transfer again (audit trail)",
+                            style={"minWidth": "360px", "flex": "1"}),
+                  html.Button("Start a new transfer", id=act("tp-restart"), className="btn primary" if (changed or old) else "btn")],
+                 className="btn-row"),
+    ], className="panel" + (" notice-panel" if (changed or old) else ""), style={"paddingTop": "16px"})
+
+
+def transfer_step(case, t, uid, ctx):
     cid = case["id"]
     ed = _editable(case)
     tr = transfer.latest(cid)
-    head = step_head("Output workbook", [tip("Valor pastes the extracted values into a copy of the valuation workbook, "
-                                             "then opens the file again and checks every pasted cell.")])
+    head = step_head("Transfer to workbook", [tip(
+        "Valor copies three kinds of figures into a copy of the bank's valuation workbook: the input file's figures (by "
+        "the template's cell map, including the underwriter's DCF inputs), the market data you confirmed (for the "
+        "bank's own methods), and the workflow's defaults. Preview it first: every cell, where its value comes from, "
+        "and the checks. Nothing is written until you confirm.")])
     if not tr:
         return html.Div([head, empty_state("Run the extraction first.",
                                            dcc.Link("Extract →", href=f"/case/{cid}/extract", className="btn"))])
+    p = transfer.plan(tr, case)
+    n = {k: sum(1 for r in p["rows"] if r["source"] == k) for k in SOURCE_ORDER}
+    n_peers = sum(len(x["rows"]) for x in p["peers"])
+    stat = kpis([("From the input file", str(n["input file"] + len(p["claims"])), tr["filename"]),
+                 ("From market data", str(n["market data"]),
+                  (f"{n_peers} peers pasted · as of {p['market_as_of']}" if n_peers else f"as of {p['market_as_of']}")
+                  if p["market_as_of"] else "not pulled", "" if p["market_as_of"] else "warn"),
+                 ("Template defaults", str(n["template default"]), "to confirm"),
+                 ("Not set", str(n["not set"]), "set in Excel", "warn" if n["not set"] else "")])
+    blocks = [head]
     if not tr["finalized_at"]:
-        ready = tr["status"] == "ready"
-        return html.Div([head, html.Div([
-            html.H3("Write the output workbook", className="panel-title"),
-            html.P("Every extracted field is settled." if ready else "Decide the open proposals in Extract first.", className="small"),
-            html.Button("Write the output workbook", id=act(f"tp-finalize:{tr['id']}"), className="btn primary",
-                        disabled=not ready) if ed else None,
-        ], className="gate")])
-    w = tr["result"].get("written", {})
+        blocks.append(stat)
+        pv = tr["result"].get("previewed")
+        if not pv:
+            # stage 1: what will happen, then preview
+            blocks_ = [c for c in p["checks"] if c["severity"] == "block"]
+            n_dec = sum(1 for c in p["checks"] if c["severity"] == "decide")
+            steps = html.Ol([
+                html.Li(f"Copy {n['input file']} values from {tr['filename']} by the template's cell map, converting USD "
+                        "thousands to millions and working out ratios."),
+                html.Li(f"Paste the {n_peers} peers you kept into the workbook's peer lists; its formulas work out the "
+                        "percentiles. Write the market benchmarks the bank's own methods use." if n_peers or n["market data"]
+                        else "Write the market data the bank's own methods use."),
+                html.Li(f"Write {n['template default']} workflow defaults (weights, discounts)."),
+                html.Li("Replicate the underwriter's DCF in the bank's workbook to prove the copy is faithful."),
+                html.Li("Reopen the written file and check every cell and formula."),
+            ], className="small", style={"margin": "0 0 10px 18px"})
+            gate = [html.H3("Preview the transfer", className="panel-title"),
+                    html.P("Nothing is written yet. The preview shows every cell and what to check first.", className="small"),
+                    steps]
+            if blocks_:
+                gate.append(html.Div([html.Div([badge("Fix first", "bad"), html.Span(c["title"], className="strong"),
+                                                html.Span(" " + c["detail"] + " ", className="small"),
+                                                dcc.Link("Go there →", href=c["href"], className="small") if c.get("href") else None],
+                                               className="chips", style={"marginBottom": "6px"}) for c in blocks_]))
+            else:
+                gate.append(html.P(f"{n_dec} item(s) will need your confirmation in the preview.", className="muted small"))
+            gate.append(html.Button("Preview the transfer", id=act(f"tp-preview:{tr['id']}"), className="btn primary",
+                                    disabled=bool(blocks_)) if ed else None)
+            blocks.append(html.Div(gate, className="gate"))
+            return html.Div(blocks)
+        # stage 2: the preview, the checks, then confirm and write
+        todo = [c["title"] for c in p["checks"] if c["severity"] == "block"] + \
+               [c["title"] for c in p["checks"] if c["severity"] == "decide" and not c.get("ack")]
+        blocks += [
+            html.Div([badge("preview", "accent"), html.Span(f" opened by {who(pv['by'])} · {_ts(pv['at'])}. Nothing is "
+                                                            "written yet.", className="muted small")],
+                     className="chips", style={"margin": "4px 0 12px"}),
+            _checks_panel(tr, p, ed),
+            section("Cell by cell", _cell_table(p), tip_text="Every input cell of the valuation workbook: the value Valor "
+                    "will write, where it comes from and how it was worked out."),
+            _peer_block(p), _claims_block(p),
+            html.Div([
+                html.H3("Confirm and write the workbook", className="panel-title"),
+                html.P("Every check is cleared. Valor will write the cells above into a copy of the valuation workbook, "
+                       "then reopen it and check each one." if p["ready"] else "Before writing: " + "; ".join(todo) + ".",
+                       className="small"),
+                html.Button("Confirm and write the workbook", id=act(f"tp-finalize:{tr['id']}"), className="btn primary",
+                            disabled=not p["ready"]) if ed else None,
+            ], className="gate")]
+        return html.Div(blocks)
+
+    # stage 3: written
     rb = transfer.read_back(tr)
-    rows_in = {r["key"]: r for r in service.get_inputs(cid)}
-    labels = versions._labels(case["workflow"])
-    stat = kpis([("From the input workbook", str(len(w.get("underwriter", []))), tr["filename"]),
-                 ("From bank data", str(len(w.get("data_pull", []))), "market data, rates"),
-                 ("Left for you", str(len(w.get("template", []))), "template values", "warn" if w.get("template") else ""),
+    w = tr["result"].get("written", {})
+    done = kpis([("Written", str(sum(len(w.get(k, [])) for k in ("underwriter", "market", "default", "claims"))),
+                  f"cells · {sum(x['peers'] for x in w.get('peers', []))} peers pasted"),
                  ("Read-back check", "all match" if not rb["mismatches"] else f"{len(rb['mismatches'])} differ",
-                  f"{rb['checked']} cells reopened and compared", "" if not rb["mismatches"] else "bad")])
-    src_label = {"underwriter": tr["filename"], "Valor data pull": "Bank data", "template value, officer to set": "Template"}
-    rows = []
-    for kind in ("underwriter", "data_pull", "template"):
-        for r in w.get(kind, []):
-            fsrc = tr["result"]["fields"].get(r["input"]) if kind == "underwriter" else None
-            src = f"{tr['filename']} {fsrc['cell']}" if fsrc and fsrc.get("cell") else src_label.get(r["source"], r["source"])
-            v = r.get("value")
-            unit = (rows_in.get(r["input"]) or {}).get("unit", "num")
-            rows.append({"cell": r["cell"], "input": labels.get(r["input"]) or (rows_in.get(r["input"]) or {}).get("label", r["input"]),
-                         "value": fmt(v, unit) if isinstance(v, (int, float)) else ("—" if v is None else str(v)),
-                         "source": src})
-    tbl = table([("cell", "Cell", ""), ("input", "Input", ""), ("value", "Value", "num"), ("source", "From", "")], rows)
-    actions = html.Div([html.A("Download output workbook", href=f"/files/workbook/transfer/{tr['id']}", className="btn primary"),
-                        html.A("Paste report (CSV)", href=f"/files/workbook/transfer/{tr['id']}.csv", className="btn small"),
+                  f"{rb['checked']} values reopened and compared", "" if not rb["mismatches"] else "bad"),
+                 ("Checks confirmed", str(len(tr["result"].get("acks") or {})), "see below"),
+                 ("Market data", w.get("market_as_of") or "—", "as of")])
+    actions = html.Div([html.A("Download the workbook", href=f"/files/workbook/transfer/{tr['id']}", className="btn primary"),
+                        html.A("Transfer report (CSV)", href=f"/files/workbook/transfer/{tr['id']}.csv", className="btn"),
                         html.Span(f"written by {who(tr['finalized_by'])} · {_ts(tr['finalized_at'])}", className="muted small")],
                        className="btn-row", style={"alignItems": "center"})
-    return html.Div([head, stat, actions, section("What was pasted", tbl, tip_text="Each cell of the output workbook "
-                                                  "Valor wrote, the value, and where it came from (file and cell)."),
-                     _next("Versions", f"/case/{cid}/versions")])
+    if not tr["result"].get("previewed"):
+        return html.Div([head, done, actions, _restart_panel(case, tr, ed), _next("Interim valuations", f"/case/{cid}/versions")])
+    return html.Div([head, done, actions, _restart_panel(case, tr, ed), _checks_panel(tr, p, False),
+                     section("Cell by cell", _cell_table(p, done=rb), tip_text="What was written, and the read-back "
+                             "result for each cell."), _peer_block(p), _claims_block(p),
+                     _next("Interim valuations", f"/case/{cid}/versions")])
 
 
-# ── 4 Versions ───────────────────────────────────────────────────────
+# ── 5 Interim valuations ───────────────────────────────────────────────────────
 
 def _mid(v: dict):
     o = v["outputs"]
@@ -284,35 +476,42 @@ def versions_step(case, t, uid, ctx):
     ed = _editable(case)
     tr = transfer.latest(cid)
     vs = versions.list_versions(cid)
-    head = step_head("Versions", [tip("Work in Excel. Each time you save a version, upload it with what kind of change "
-                                      "it is and a short description. Valor shows what changed and how the value moved. "
-                                      "Challenges and responses happen in the workbook and show up here.")])
+    head = step_head("Interim valuations", [tip(
+        "Work in Excel. Each time you save an interim valuation, upload it with what kind of change it is and a short "
+        "description. Valor compares it with the one before (the first with the workbook as transferred, v0): every "
+        "assumption that changed and how the value moved. Mark the one you conclude on final.")])
     upload = html.Div([
         html.Div([html.Label("Kind"), dcc.Dropdown(id=field("ver-kind"), value="update", clearable=False,
                                                    options=[{"label": v, "value": k} for k, v in versions.KINDS.items()],
                                                    style={"minWidth": "180px"})], className="field"),
         html.Div([html.Label("Description"), dcc.Input(id=field("ver-note"), className="inp", style={"minWidth": "360px"},
                                                        placeholder="What this version changes, and why")], className="field"),
-        option2._upload("wbv", "Upload version", primary=not vs),
+        option2._upload("wbv", "Upload interim valuation", primary=not vs),
     ], className="btn-row", style={"alignItems": "flex-end", "flexWrap": "wrap"}) if ed else None
     if not tr or not tr["finalized_at"]:
-        return html.Div([head, empty_state("Write and download the output workbook first.",
-                                           dcc.Link("Output workbook →", href=f"/case/{cid}/output", className="btn"))])
+        return html.Div([head, empty_state("Write and download the workbook first.",
+                                           dcc.Link("Transfer to workbook →", href=f"/case/{cid}/transfer", className="btn"))])
+    base = versions.baseline(cid, case["workflow"])
     if not vs:
-        return html.Div([head, section("Upload a version", upload)])
+        return html.Div([head, kpis([("As transferred (v0)", money(_mid(base)) if base else "—",
+                                      "the underwriter's figures in the bank's workbook", "accent")]),
+                         section("Upload an interim valuation", upload)])
     fin = versions.final(cid)
     cur = fin or vs[-1]
-    first_mid, cur_mid = _mid(vs[0]), _mid(cur)
+    first_mid, cur_mid = (_mid(base) if base else _mid(vs[0])), _mid(cur)
     fl = case["deal"].get("first_line_value_musd")
     stat = kpis([("Current value" if not fin else "Final value", money(cur_mid), f"v{cur['n']} · {cur['kind_label']}", "accent"),
-                 ("Since v1", money((cur_mid - first_mid) if cur_mid is not None and first_mid is not None else None),
-                  f"over {len(vs)} version(s)"),
+                 ("Since the transfer", money((cur_mid - first_mid) if cur_mid is not None and first_mid is not None else None),
+                  f"v0 {money(first_mid)} · {len(vs)} interim valuation(s)"),
                  ("First line", money(fl), f"{(cur_mid - fl) / fl:+.1%} vs current" if fl and cur_mid else None),
                  ("Status", "final" if fin else "in progress", f"v{fin['n']} marked final" if fin else "no final yet",
                   "" if fin else "warn")])
     # value path
     path = []
-    prev = None
+    prev = _mid(base) if base else None
+    if base:
+        path.append({"v": "v0", "kind": "As transferred", "who": who(base["actor"]), "when": _ts(base["ts"]),
+                     "value": money(prev), "delta": "—", "changed": "—"})
     for v in vs:
         m = _mid(v)
         path.append({"v": f"v{v['n']}", "kind": v["kind_label"], "who": who(v["actor"]), "when": _ts(v["ts"]),
@@ -331,7 +530,8 @@ def versions_step(case, t, uid, ctx):
                       html.Span(v["note"]), html.Span(f"{who(v['actor'])} · {_ts(v['ts'])} · {v['filename']}", className="muted small")],
                      className="chips"),
             html.Div("First version." if ch.get("first") else
-                     f"{len(ch['inputs'])} assumption(s) changed since v{ch['since']}" +
+                     f"{len(ch['inputs'])} assumption(s) changed since " +
+                     ("the transfer (v0)" if ch["since"] == 0 else f"v{ch['since']}") +
                      "".join(f"; {versions.OUTPUT_LABELS.get(o['key'], o['key'])} {money(o['from'])} → {money(o['to'])}" for o in outs),
                      className="muted small"),
             table([("label", "Assumption", ""), ("from", "Was", "num"), ("to", "Now", "num")],
@@ -342,8 +542,8 @@ def versions_step(case, t, uid, ctx):
                       html.Button("Mark final", id=act(f"ver-final:{v['id']}"), className="btn small")],
                      className="btn-row", style={"marginTop": "6px"}) if ed and not v["final"] else None,
         ], className="card" + (" accent" if v["final"] else ""), style={"marginBottom": "10px"}))
-    blocks = [head, stat, section("Upload a version", upload) if ed and not fin else None,
-              section("How the value moved", timeline), section("Versions", cards,
+    blocks = [head, stat, section("Upload an interim valuation", upload) if ed and not fin else None,
+              section("How the value moved", timeline), section("Interim valuations", cards,
                       tip_text="Marking a version final carries its assumptions into the case, each logged with your "
                                "reason, and the engine re-computes them as a check.")]
     if fin:
@@ -363,7 +563,7 @@ def findings_step(case, t, uid, ctx):
                                       "stakeholders, record their answers. The memo is written from the confirmed findings.")])
     if not fin:
         return html.Div([head, empty_state("Mark a workbook version final first.",
-                                           dcc.Link("Versions →", href=f"/case/{cid}/versions", className="btn"))])
+                                           dcc.Link("Interim valuations →", href=f"/case/{cid}/versions", className="btn"))])
     st = prelim.state(case)
     chk = prelim.engine_check(cid, fin)
     m = _mid(fin)

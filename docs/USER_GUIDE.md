@@ -94,7 +94,7 @@ To stop it, press `Ctrl+C` in the terminal.
   filter by Needs action, In review or Approved. **Click a card** to see its details and jump into the case.
 - **Inside a case:** the header shows the borrower, status, the traffic light and the opinion, with exposure,
   the first line's value, the second line's value and (for troubled deals) the reserve. The menu on the left lists
-  the seven steps (Inputs, Extract, Output workbook, Versions, Findings, Approval, Memo): ✓ means done, an amber
+  the eight steps (Inputs, Extract, Market data, Transfer to workbook, Interim valuations, Findings, Approval, Memo): ✓ means done, an amber
   number means something to do there.
 - **Throughout:**
   - Hover or tab to an **ⓘ** to see sources and explanations.
@@ -165,45 +165,73 @@ itself happens in Excel; Valor handles everything around it.
 1. **New case.** Usually a case starts from an assigned request (section 4). To start one directly, choose the
    valuation request; the workflow is suggested from the deal's risk status. Then **Create case**.
 2. **Inputs.**
-   - Paste the path of the deal's folder (in your synced Google Drive) and press **Scan folder**. For the demo,
-     Bluepeak already points at `data/mock/deal_folders/D-1003`. Or press **Upload files** to add them one by one.
+   - Press **Choose folder…** and pick the deal's folder in your synced Google Drive. Your computer's own folder
+     window opens (Valor runs on your laptop, so it can ask the system for the folder). For the demo, Bluepeak
+     already points at `data/mock/deal_folders/D-1003`. Or press **Upload files** to add them one by one. On a
+     computer with no folder window available, a path field appears instead.
    - Check the list. Each file shows the type Valor recognized and why: the input workbook by its template and
      version, documents by words in their name or first pages. Fix a type in its dropdown, or untick a file to
      leave it out (the presentation in the demo is not used).
+   - Files Valor cannot read are left out and say how to fix them: Google Sheets and Docs (Drive keeps only a
+     link on your laptop; download them as .xlsx or .docx), old or binary Office formats (.xls, .xlsb, .doc),
+     slides, images, and workbooks whose formulas have no saved result (open in Excel, let it calculate, save).
+     Fix the file, **Rescan**, and it is picked up. A file with a warning cannot be confirmed.
+   - Macro-enabled workbooks (.xlsm), as underwriters often share, are read like .xlsx: Valor reads the values
+     Excel saved and never runs the macros.
    - Press **Confirm files**. If files are added to the folder later, **Rescan** and confirm again.
 3. **Extract.**
-   - Press **Run extraction**. Valor reads the input workbook by its cell map, reads the documents into the deal
-     profile, and fills market data and rates from the bank's data feed.
+   - Press **Run extraction**. Valor reads the input workbook by its cell map and the documents into the deal
+     profile. It reads only the case's files: no bank data is pulled here.
    - **From the input workbook**: fields found where the map expects them are copied by rule. Where an
      underwriter moved or renamed a row, check the proposed cell and value, then **Accept**, enter a value with a
      note (**Use this value**), or **Reject**.
    - **Deal profile from the documents**: five sections, each point with its document and place. A section the
      documents do not cover says "Not found". Edit or remove a point if the wording is off; give a reason.
-   - **Review facts** at the top show the review, the exposure and the first line's value and assumptions.
-4. **Output workbook.**
-   - Press **Write the output workbook**. Valor pastes every value, reopens the file and checks each pasted
-     cell (**Read-back check**).
-   - **What was pasted** lists each cell, its value and where it came from (file and cell, or bank data).
-   - **Download output workbook** and work in Excel.
-5. **Versions.**
-   - Each time you save a version in Excel, choose its kind (Update, Fix, New methodology, Challenge round, Final),
-     describe it in a line, and **Upload version**.
-   - **How the value moved** shows every version with who saved it, when, how many assumptions changed and the
-     value. Each version card lists the assumptions that changed since the one before.
-   - Upload the last one as **Final**, or press **Mark final** on any version with a reason. Its assumptions are
+   - **Review facts** at the top show the exposure, the rate, the first line's value and assumptions, and the
+     capital structure, all read from the input workbook's Facility and Capital structure sheets.
+4. **Market data** (can run alongside Extract once the files are confirmed).
+   - Press **Pull market data**. **What was pulled** lists each market table Valor read, its filter (the
+     borrower's sector), the rows and the as-of date.
+   - **Figures and where they go** shows each market figure beside what the underwriter used, and what the
+     transfer will write. The underwriter's DCF inputs are written as the underwriter had them; the market
+     figures beside them are for comparison.
+   - Untick peers that do not fit. The percentiles update. The kept peers are pasted into the workbook's peer
+     lists (`Comps!A3:C9`, `Precedents!A3:C8`) at the transfer.
+   - Press **Confirm market data**. Pulling again or changing a peer needs a new confirmation.
+5. **Transfer to workbook.**
+   - **Cell by cell** lists every workbook input cell: the value, where it comes from (input file, market data,
+     template default) and how it was worked out (copied, USD thousands to millions, a ratio of two cells, a
+     formula over the pasted peers).
+   - **Check before writing**: *Fix first* items stop the write and link to where to fix them. *Confirm* items
+     need your note, which goes to the audit trail: the replication (below), values from moved rows, template
+     defaults, the underwriter's DCF inputs against market data, peers against the first line's multiple, thin
+     peer sets and old market data.
+   - **Replication:** Valor writes the underwriter's own inputs into a copy of the bank's workbook, with nothing
+     else changed, and recalculates it. The DCF must give the underwriter's DCF value. If it does not, find out
+     why (for example mid-year against year-end discounting) before you change any assumption, and say what you
+     found. Harbor Point in the demo shows this.
+   - Press **Write the workbook**. Valor reopens the file and checks every cell and formula (**Read-back
+     check**). **Download the workbook** and work in Excel.
+6. **Interim valuations.**
+   - Each time you save an interim valuation in Excel, choose its kind (Update, Fix, New methodology, Challenge
+     round, Final), describe it in a line, and **Upload interim valuation**.
+   - **How the value moved** starts at v0, the workbook as transferred, then shows each interim valuation with who
+     saved it, when, how many assumptions changed and the value. Each card lists the assumptions that changed
+     since the one before.
+   - Upload the last one as **Final**, or press **Mark final** on any of them with a reason. Its assumptions are
      carried into the case, each logged, and the engine re-computes them as a check.
-6. **Findings.**
+7. **Findings.**
    - Press **Draft findings**. The draft covers the value against the first line, how it developed version by
      version, the assumptions that moved most, the engine check and the deal context. Edit the text if needed
      (saving it clears any recorded answers).
    - Enter the stakeholders' emails and press **Prepare email**, then **Open in Gmail** to send it yourself.
    - When they answer, record who answered, **Confirmed** or **Asked for changes**, and a note.
    - Record your **opinion** below: the rules suggest a verdict; choose yours, give a rationale and save it.
-7. **Approval.**
+8. **Approval.**
    - The checklist shows what is missing. Submitting needs a final version, findings drafted from it, at least
      one confirmation and an opinion.
    - Add a note and **Submit**. The case is frozen while it is reviewed.
-8. **Memo.**
+9. **Memo.**
    - Choose a template (full memo, one-page summary or slides) and press **Generate**.
    - Download .docx, open the HTML and print it to PDF, or download Markdown. **Share** pre-fills a Gmail draft.
 

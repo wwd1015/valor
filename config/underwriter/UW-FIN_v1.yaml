@@ -38,6 +38,35 @@ fields:
   ppe:           {sheet: Balance sheet, cell: B7, label: Property, plant and equipment, aliases: [PP&E, Fixed assets], required: false}
   intangibles:   {sheet: Balance sheet, cell: B8, label: Intangible assets, aliases: [Intangibles, Goodwill and intangibles], required: false}
   other_assets:  {sheet: Balance sheet, cell: B9, label: Other assets, aliases: [Other], required: false}
+  # the deal itself and the first line's valuation: facts about this deal come from the input file, never a feed
+  commitment:     {sheet: Facility, cell: B4,  label: Commitment, aliases: [Facility amount, Committed amount], required: true}
+  outstanding:    {sheet: Facility, cell: B5,  label: Outstanding, aliases: [Drawn, Drawn amount, Balance outstanding], required: true}
+  effective_rate: {sheet: Facility, cell: B6,  label: Effective interest rate, aliases: [All-in rate, Interest rate], required: true}
+  fl_value:       {sheet: Facility, cell: B9,  label: Concluded value, aliases: [First-line value, Value concluded, Recovery estimate], required: true}
+  fl_ebitda:      {sheet: Facility, cell: B10, label: EBITDA used, aliases: [EBITDA], required: false}
+  fl_multiple:    {sheet: Facility, cell: B11, label: EV / EBITDA multiple, aliases: [Multiple used, Multiple], required: false}
+  fl_growth_y1:   {sheet: Facility, cell: B12, label: Revenue growth year 1, aliases: [Year 1 growth], required: false}
+  fl_recovery_pct: {sheet: Facility, cell: B13, label: Recovery of exposure, aliases: [Recovery rate, Recovery], required: false}
+  # the underwriter's DCF (performing deals): its assumptions are copied into the officer's workbook as they are,
+  # and its results are what the replica must reproduce
+  uw_risk_free:      {sheet: DCF, cell: B4,  label: Risk-free rate, aliases: [10y UST, Risk free rate], required: true}
+  uw_erp:            {sheet: DCF, cell: B5,  label: Equity risk premium, aliases: [ERP, Market risk premium], required: true}
+  uw_beta:           {sheet: DCF, cell: B6,  label: Unlevered beta, aliases: [Asset beta, Beta], required: true}
+  uw_size_premium:   {sheet: DCF, cell: B7,  label: Size premium, aliases: [Small-cap premium], required: true}
+  uw_debt_to_cap:    {sheet: DCF, cell: B8,  label: Target debt / capital, aliases: [Debt to capital, D/(D+E)], required: true}
+  uw_cost_of_debt:   {sheet: DCF, cell: B9,  label: Pre-tax cost of debt, aliases: [Cost of debt], required: true}
+  uw_terminal_growth: {sheet: DCF, cell: B10, label: Terminal growth, aliases: [Long-term growth, Perpetual growth], required: true}
+  uw_nwc:            {sheet: DCF, cell: B11, label: Net working capital % of revenue growth, aliases: [NWC % of revenue growth, Working capital], required: true}
+  uw_wacc:           {sheet: DCF, cell: B13, label: WACC, aliases: [Discount rate], required: true}
+  uw_dcf_value:      {sheet: DCF, cell: B14, label: DCF enterprise value, aliases: [Enterprise value, DCF value], required: true}
+
+# The capital structure, read as a table by its column headers (amounts in the template's units). Every claim
+# on the borrower, in order of priority; the bank's claim has a bank share above 0.
+capital_structure:
+  sheet: Capital structure
+  header_row: 3
+  columns: {claim: Claim, priority: Priority, amount: Amount, bank_share: Bank share, secured: Secured}
+  scale: 0.001
 
 # Valuation workbook inputs (keys in workbook/mapping.yaml) and how each comes from the fields above.
 # scale: thousands -> USD millions. ratio: a / b. copy: as is.
@@ -58,8 +87,17 @@ targets:
     m_y3: {from: m_y3}
     m_y4: {from: m_y4}
     m_y5: {from: m_y5}
+    risk_free:        {from: uw_risk_free}
+    erp:              {from: uw_erp}
+    beta_unlevered:   {from: uw_beta}
+    size_premium:     {from: uw_size_premium}
+    debt_to_cap:      {from: uw_debt_to_cap}
+    cost_of_debt:     {from: uw_cost_of_debt}
+    terminal_growth:  {from: uw_terminal_growth}
+    nwc_pct_incr_rev: {from: uw_nwc}
   troubled:
     ebitda_normalized: {from: ebitda, scale: 0.001}
+    ebitda_ltm:       {from: ebitda, scale: 0.001}
     book_cash:        {from: cash, scale: 0.001}
     book_ar:          {from: receivables, scale: 0.001}
     book_inventory:   {from: inventory, scale: 0.001}
@@ -67,7 +105,35 @@ targets:
     book_intangibles: {from: intangibles, scale: 0.001}
     book_other:       {from: other_assets, scale: 0.001}
 
+# Facts about the deal (case inputs with a `deal:<name>` source in the workflow) and the first line's own
+# assumptions (compared with the second line's), from the fields above.
+deal_facts:
+  commitment_musd:       {from: commitment, scale: 0.001}
+  outstanding_musd:      {from: outstanding, scale: 0.001}
+  effective_rate:        {from: effective_rate}
+  first_line_value_musd: {from: fl_value, scale: 0.001}
+first_line:
+  value_musd:      {from: fl_value, scale: 0.001}
+  ebitda_used:     {from: fl_ebitda, scale: 0.001}
+  multiple_used:   {from: fl_multiple}
+  wacc:            {from: uw_wacc}
+  terminal_growth: {from: uw_terminal_growth}
+  dcf_value:       {from: uw_dcf_value, scale: 0.001}
+  growth_y1:       {from: fl_growth_y1}
+  recovery_pct:    {from: fl_recovery_pct}
+
+# Replication: the underwriter's assumptions written into a copy of the valuation workbook (nothing else
+# changed) must reproduce the underwriter's own results. Workbook output -> field in this file.
+replication:
+  performing:
+    dcf.wacc: {from: uw_wacc, label: WACC, unit: pct}
+    dcf.mid:  {from: uw_dcf_value, scale: 0.001, label: DCF enterprise value, unit: musd}
+
 # Fields each workflow needs (a required field missing for this workflow blocks the transfer).
 needs:
-  performing: [revenue, ebitda, d_and_a, capex, tax_rate, g_y1, g_y2, g_y3, g_y4, g_y5, m_y1, m_y2, m_y3, m_y4, m_y5]
-  troubled: [ebitda, cash, receivables, inventory, ppe, intangibles, other_assets]
+  performing: [revenue, ebitda, d_and_a, capex, tax_rate, g_y1, g_y2, g_y3, g_y4, g_y5, m_y1, m_y2, m_y3, m_y4, m_y5,
+               commitment, outstanding, fl_value, fl_ebitda, fl_multiple, fl_growth_y1,
+               uw_risk_free, uw_erp, uw_beta, uw_size_premium, uw_debt_to_cap, uw_cost_of_debt, uw_terminal_growth, uw_nwc,
+               uw_wacc, uw_dcf_value]
+  troubled: [ebitda, cash, receivables, inventory, ppe, intangibles, other_assets,
+             commitment, outstanding, effective_rate, fl_value, fl_ebitda, fl_multiple, fl_recovery_pct]

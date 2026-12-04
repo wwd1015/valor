@@ -293,7 +293,10 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             msg = "Profile point updated."
         elif name.startswith("tp-finalize:"):
             t = transfer_mod.finalize(int(name.split(":")[1]), uid)
-            msg = f"Valuation workbook written ({len(t['result']['written']['underwriter'])} values from the underwriter file)."
+            w = t["result"]["written"]
+            msg = (f"Workbook written: {len(w['underwriter'])} values from the input file, "
+                   f"{sum(x['peers'] for x in w.get('peers', []))} peers, {len(w.get('default', []))} defaults. "
+                   "Every cell was reopened and checked.")
         elif name.startswith(("tp-accept:", "tp-edit:", "tp-reject:")):
             verb, tid, fld = name.split(":", 2)
             decision = verb[3:]
@@ -301,6 +304,32 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             transfer_mod.decide(int(tid), fld, decision, uid, value=None if val in (None, "") else float(val),
                                 note=fields.get(f"tp-note:{fld}") or "")
             msg = {"accept": "Proposal accepted.", "edit": "Value entered.", "reject": "Proposal rejected."}[decision]
+        elif name.startswith("tp-preview:"):
+            transfer_mod.preview(int(name.split(":")[1]), uid)
+            msg = "Preview ready. Check each cell and the flagged items, then confirm and write."
+        elif name == "tp-restart":
+            service.restart_transfer(cid, uid, fields.get("tp-restart-why") or "")
+            msg = "New transfer started. Preview it before writing."
+        elif name.startswith("tp-ack:"):
+            _, tid, check = name.split(":", 2)
+            transfer_mod.acknowledge(int(tid), check, uid, fields.get(f"ack:{check}") or "")
+            msg = "Confirmed. Your note is in the audit trail."
+        elif name == "mk-confirm":
+            service.confirm_market(cid, uid)
+            msg = "Market data confirmed. Next: transfer to the workbook."
+        elif name == "mk-pull":
+            st = service.pull_market(cid, uid)
+            msg = f"Market data pulled for {st['sector']}, as of {st['as_of']}."
+        elif name == "in-pick":
+            from valor import inputs as inputs_mod
+            chosen = inputs_mod.choose_folder(service.input_state(cid).get("folder"))
+            if not chosen:
+                return no_update, toast("No folder chosen."), ""
+            st = service.set_input_folder(cid, chosen, uid)
+            msg = f"{len(st['files'])} file(s) found in {Path(chosen).name}. Check the types, then confirm."
+            warned = sum(1 for f in st["files"] if f.get("warn"))
+            if warned:
+                msg += f" {warned} need converting."
         elif name == "in-folder":
             st = service.set_input_folder(cid, fields.get("in-folder") or "", uid)
             msg = f"{len(st['files'])} file(s) found. Check the types, then confirm."
@@ -671,6 +700,21 @@ def input_file_edit(_kinds, _incs, path, uid, tick):
     return ((tick or 0) + 1, no_update) if changed else (no_update, no_update)
 
 
+@app.callback(Output("tick", "data", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input({"type": "mk-row", "id": ALL}, "value"),
+              State("url", "pathname"), State("user", "value"), State("tick", "data"), prevent_initial_call=True)
+def market_row_edit(_vals, path, uid, tick):
+    trig = ctx.triggered_id
+    if not trig or not ctx.triggered or ctx.triggered[0]["value"] is None:
+        return no_update, no_update
+    table_name, row_id = trig["id"].split("|", 1)
+    try:
+        changed = service.set_market_row(_case_id(path), table_name, row_id, bool(ctx.triggered[0]["value"]), uid)
+    except service.ReviewError as e:
+        return no_update, toast(str(e), "error")
+    return ((tick or 0) + 1, no_update) if changed else (no_update, no_update)
+
+
 # ── share ────────────────────────────────────────────────────────────
 
 def _split(s):
@@ -773,6 +817,42 @@ def data_xlsx(case_id: str):
     store.audit(case_id, "system", "data_exported", details={"format": "xlsx", "tables": list(tables)})
     buf.seek(0)
     return send_file(buf, as_attachment=True, download_name=f"{case_id}_data.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@server.route("/files/market/<case_id>.xlsx")
+def market_xlsx(case_id: str):
+    import pandas as pd
+
+    from valor import market
+    tables = service.market_tables(case_id)
+    if not tables:
+        abort(404)
+    case = service.get_case(case_id)
+    st = service.market_state(case_id)
+    excluded = st.get("excluded") or {}
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        sug = pd.DataFrame(market.suggestions(case, tables, excluded))
+        if not sug.empty:
+            sug = sug[["group", "label", "cell", "value", "unit", "ref"]]
+            sug.columns = ["group", "input", "workbook cell", "figure", "unit", "from"]
+        sug.to_excel(xw, sheet_name="For the workbook", index=False)
+        kept = market.kept(tables, excluded)
+        for name in tables:
+            rows = market.paste_rows(case["workflow"], name, kept[name])
+            if rows is not None:
+                sheet = f"Paste {market.peer_list(case['workflow'], name)['range'].split('!')[0]}"
+                rows.to_excel(xw, sheet_name=sheet[:31], index=False)
+        for name, df in tables.items():
+            df = df.copy()
+            if name in market.PEER_TABLES and not df.empty:
+                idc = market.TABLES[name][1]
+                df.insert(0, "kept", ~df[idc].astype(str).isin([str(x) for x in excluded.get(name, [])]))
+            df.to_excel(xw, sheet_name=market.TABLES[name][0][:31], index=False)
+    store.audit(case_id, "system", "market_data_exported", details={"format": "xlsx", "as_of": st.get("as_of")})
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name=f"{case_id}_market_data.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 

@@ -75,31 +75,46 @@ Dash UI (valor/ui)  ──►  services (valor/service.py)  ──►  SQLite (c
 
 The valuation and the challenge, including the internal challenge, happen in Excel. Valor gathers the files,
 extracts a standard deal profile, fills the officer's workbook, reads every version saved after that, and turns
-the final version into findings and a memo. Each case moves through seven steps, with the audit trail alongside.
+the final version into findings and a memo. Each case moves through eight steps, with the audit trail alongside.
 
 1. **Inputs**: point Valor at the deal's folder in the team's synced Google Drive (preferred), or upload files
    one by one. Valor recognizes each file: the input workbook by its template and version (`config/underwriter/`),
    a valuation workbook by its tabs, and loan documents (credit memo, term sheet, financial statements, site visit,
-   appraisal) by words in their name or first pages. Correct a type or leave a file out, then **Confirm files**.
-2. **Extract**: one run reads everything. The input workbook is read by its cell map; where a row moved, Claude
-   proposes the cell and you decide. Documents are read (OCR for scanned pages) into a fixed deal profile, each
-   point checked against its quote. The bank's data feed (PLACEHOLDER: mock) fills market data and rates, and the
-   review facts and the first line's package come from the deal record.
-3. **Output workbook**: Valor pastes the values into a copy of the valuation workbook, then reopens the file and
-   checks every pasted cell. A table shows each cell, its value and where it came from. Download it and work in
-   Excel.
-4. **Versions**: upload each version you save, with its kind (update, fix, new methodology, challenge round,
-   final) and a description. Valor shows what changed, how the value moved, who saved it and when. Uploading a
-   version as Final, or marking one final, carries its assumptions into the case and has the engine re-compute
-   them as a check.
-5. **Findings**: preliminary findings drafted from the final version: the value against the first line, how it
+   appraisal) by words in their name or first pages. Files it cannot read (Google Sheets/Docs links, .xls, .doc,
+   images, workbooks with no saved formula results) are left out with a line saying how to fix them; .xlsm is read
+   as saved values, macros never run. Correct a type or leave a file out, then **Confirm files**.
+2. **Extract**: one run reads the case's own files. The input workbook (the underwriter's DCF model) is read by its
+   cell map: financials, projections, the facility, the first line's valuation, the capital structure and the
+   underwriter's DCF inputs and results. Where a row moved, Claude proposes the cell and you decide. Documents are
+   read (OCR for scanned pages) into a fixed deal profile, each point checked against its quote.
+3. **Market data**, alongside Extract: what is not about the deal (rates, sector parameters, trading comparables,
+   precedent and distressed transactions, recovery benchmarks), pulled from the bank's market tables (Snowflake;
+   PLACEHOLDER: mock CSVs). The page shows what was read from which table, the market figure beside what the
+   underwriter used, and where each figure goes. Leave out peers that do not fit, then **Confirm market data**.
+4. **Transfer to workbook**: before writing, Valor shows every workbook cell it will write, the value, where it
+   comes from (input file, market data, template default) and how it was worked out. It checks:
+   - **Replication:** the underwriter's own inputs, written into the bank's workbook with nothing else changed,
+     must reproduce the underwriter's DCF (within 0.5%). A gap (a discounting convention, a hidden adjustment) has
+     to be explained before anyone changes an assumption.
+   - values from moved rows, template defaults, the underwriter's DCF inputs against market data, peers against
+     the first line's multiple, thin peer sets, stale market data, and claims that do not fit the waterfall.
+
+   Problems Valor cannot handle block the write; the rest need a person to confirm them with a note (audited). The
+   underwriter's DCF goes in as it was; the bank's other methods (comps, precedents; liquidation and distressed
+   going concern) get the confirmed market data, with peers pasted into the workbook's peer lists. Valor then
+   reopens the file and checks every cell and formula.
+5. **Interim valuations**: upload each interim valuation you save in Excel, with its kind (update, fix, new
+   methodology, challenge round, final) and a description. Each is compared with the one before (the first with
+   the workbook as transferred, v0): every assumption that changed and how the value moved. Marking one final
+   carries its assumptions into the case and has the engine re-compute them as a check.
+6. **Findings**: preliminary findings drafted from the final version: the value against the first line, how it
    developed version by version, the assumptions that moved most, the engine check and the deal context. Edit,
    share by Gmail draft, record each stakeholder's answer, and record the opinion (Concur / Concur with
    exceptions / Do not concur).
-6. **Approval**: maker-checker. Submitting needs a final version, findings drafted from it, at least one
+7. **Approval**: maker-checker. Submitting needs a final version, findings drafted from it, at least one
    stakeholder confirmation and an opinion. A different person with the reviewer role approves (which locks the
    case) or sends it back.
-7. **Memo**: written from the confirmed findings, in any template, as HTML (print to PDF), .docx and Markdown,
+8. **Memo**: written from the confirmed findings, in any template, as HTML (print to PDF), .docx and Markdown,
    plus a prefilled Gmail compose link. Valor never sends email.
 
 The earlier in-app steps (Scope, Assumptions, Valuation, Challenge) are no longer on the menu; their old links

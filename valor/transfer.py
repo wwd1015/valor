@@ -10,6 +10,10 @@ Three lanes, one per source field (config/underwriter/<template>_<version>.yaml)
 
 Nothing is written until every proposal is decided and nothing is blocked. Then Valor fills a copy
 of the valuation template (workbook/master_valuation.xlsx) and records a report of every cell.
+
+Facts about the deal (commitment, outstanding, rate, the first line's valuation, the capital structure) come
+from the input file too. Market inputs (rates, betas, multiples) are not in it: the officer sets them in the
+valuation workbook, looking them up on the case's Market data tab.
 """
 
 from __future__ import annotations
@@ -144,6 +148,67 @@ def read_field(wb, key: str, spec: dict, label_col: str) -> dict:
             "reason": why + f"; no row labelled like “{spec['label']}” has a number in that column."}
 
 
+def read_claims(wb, spec: dict | None) -> dict | None:
+    """The capital structure table, read by its column headers. Rule-based only: no proposals."""
+    if not spec:
+        return None
+    if spec["sheet"] not in wb.sheetnames:
+        return {"status": "blocked", "claims": [], "reason": f"Sheet {spec['sheet']} is missing."}
+    ws = wb[spec["sheet"]]
+    hr = int(spec["header_row"])
+    heads = {_norm(c.value): c.column_letter for c in ws[hr] if c.value is not None}
+    cols = {k: heads.get(_norm(name)) for k, name in spec["columns"].items()}
+    miss = [spec["columns"][k] for k in ("claim", "priority", "amount") if not cols.get(k)]
+    if miss:
+        return {"status": "blocked", "claims": [], "reason": f"Column(s) {', '.join(miss)} not found on row {hr}."}
+    scale = float(spec.get("scale", 1))
+    claims, r = [], hr + 1
+    while ws[f"{cols['claim']}{r}"].value not in (None, ""):
+        amt, pr = _num(ws[f"{cols['amount']}{r}"].value), _num(ws[f"{cols['priority']}{r}"].value)
+        if amt is None or pr is None:
+            return {"status": "blocked", "claims": [], "reason": f"Row {r}: the amount or priority is not a number."}
+        share = _num(ws[f"{cols['bank_share']}{r}"].value) if cols.get("bank_share") else 0.0
+        sec = str(ws[f"{cols['secured']}{r}"].value or "").strip().lower() in ("yes", "y", "true", "1") \
+            if cols.get("secured") else False
+        claims.append({"claim_id": f"C{len(claims)}", "claim_class": str(ws[f"{cols['claim']}{r}"].value).strip(),
+                       "priority": int(pr), "amount_musd": round(amt * scale, 6), "bank_share": float(share or 0.0),
+                       "secured": sec, "cell": f"{spec['sheet']}!{cols['amount']}{r}"})
+        r += 1
+    if not claims:
+        return {"status": "blocked", "claims": [], "reason": f"No claims listed under row {hr}."}
+    if not any(c["bank_share"] > 0 for c in claims):
+        return {"status": "blocked", "claims": claims, "reason": "No claim has a bank share above 0, so the bank's place "
+                "in the waterfall is unknown."}
+    return {"status": "ok", "claims": claims, "range": f"{spec['sheet']}!A{hr + 1}:{max(cols.values())}{r - 1}"}
+
+
+def debt_ahead(claims: list[dict]) -> float:
+    bank = [c["priority"] for c in claims if c["bank_share"] > 0]
+    return round(sum(c["amount_musd"] for c in claims if bank and c["priority"] < min(bank)), 6)
+
+
+def read_history(wb, fields: dict) -> dict:
+    """Earlier years of revenue and EBITDA: the numbers left of the LTM cell on the same row, in the file's
+    units (for the engine's growth-versus-history checks). {key: {"years": [...], "ltm": v}}"""
+    out = {}
+    for key in ("revenue", "ebitda"):
+        f = fields.get(key) or {}
+        ref = f.get("cell")
+        if not ref or f.get("status") not in ("accepted", "edited"):
+            continue
+        sheet, cell = _split(ref)
+        col, row = re.match(r"([A-Z]+)(\d+)", cell).groups()
+        vals = []
+        for c in wb[sheet][int(row)][1:]:
+            if c.column_letter == col:
+                break
+            v = _num(c.value)
+            if v is not None:
+                vals.append(v)
+        out[key] = {"years": vals, "ltm": f["value"]}
+    return out
+
+
 # ── checks ───────────────────────────────────────────────────────────
 
 def compute_targets(fields: dict[str, dict], targets: dict) -> dict[str, float]:
@@ -194,6 +259,52 @@ def run_checks(info: dict, case: dict, fields: dict, targets: dict) -> list[dict
     return out
 
 
+def replicate(targets: dict, workflow: str, out: Path) -> dict[str, float]:
+    """Write the underwriter's own inputs into a copy of the valuation workbook (nothing else changed), recalculate
+    it, and return the workbook's outputs by key (workbook/mapping.yaml)."""
+    from valor.excel import workbook as wbmod
+    spec = wbmod.mapping()[workflow]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(WORKBOOK_PATH, out)
+    wb = load_workbook(out)
+    for key, ref in spec["inputs"].items():
+        if key in targets and targets[key] is not None:
+            sheet, cell = _split(ref)
+            wb[sheet][cell] = round(float(targets[key]), 6)
+    wb.save(out)
+    cells = wbmod.calculated(out)
+    res = {}
+    for key, ref in spec["outputs"].items():
+        try:
+            res[key] = wbmod.cell(cells, ref)
+        except KeyError:
+            pass
+    return res
+
+
+def _replication(result: dict, case: dict, m: dict) -> dict | None:
+    spec = (m.get("replication") or {}).get(case["workflow"])
+    if not spec:
+        return {"available": False}
+    want = compute_targets(result["fields"], {k: {x: v for x, v in r.items() if x in ("from", "scale", "ratio")}
+                                              for k, r in spec.items()})
+    if len(want) < len(spec):
+        return {"available": False, "reason": "the underwriter's results are not in the file"}
+    from valor.config import settings
+    tol = settings().get("transfer", {}).get("replication_tolerance", 0.005)
+    path = store.case_dir(case["id"], "workbook") / f"{case['id']}_first_line_replica.xlsx"
+    got = replicate(result["targets"], case["workflow"], path)
+    rows = []
+    for key, r in spec.items():
+        a, b = want[key], got.get(key)
+        diff = None if b is None or not a else (b - a) / a
+        rows.append({"output": key, "label": r.get("label", key), "unit": r.get("unit", "num"), "file": a,
+                     "replica": b, "diff": diff, "ok": diff is not None and abs(diff) <= tol,
+                     "file_cell": (result["fields"].get(r["from"]) or {}).get("cell")})
+    return {"available": True, "rows": rows, "ok": all(x["ok"] for x in rows), "tolerance": tol,
+            "file": path.name}
+
+
 def _status(result: dict) -> str:
     fields = result["fields"].values()
     if any(f["status"] in ("blocked", "rejected") and f["required"] for f in fields) or \
@@ -209,8 +320,17 @@ def _refresh(result: dict, case: dict) -> dict:
     info = {"map": m, "units": result.get("units"), "borrower": result.get("borrower")}
     targets = compute_targets(result["fields"], m["targets"][case["workflow"]])
     result["targets"] = targets
+    result["deal_facts"] = compute_targets(result["fields"], m.get("deal_facts", {}))
+    result["first_line"] = compute_targets(result["fields"], m.get("first_line", {}))
+    cap = result.get("capital") or {}
+    if cap.get("status") == "ok":
+        result["deal_facts"]["debt_ahead"] = debt_ahead(cap["claims"])
     result["checks"] = run_checks(info, case, result["fields"], targets)
+    if cap.get("status") == "blocked":
+        result["checks"].append({"check": "capital_structure", "severity": "block",
+                                 "detail": f"Capital structure: {cap['reason']}"})
     result["status"] = _status(result)
+    result["replication"] = _replication(result, case, m) if result["status"] == "ready" else None
     return result
 
 
@@ -226,7 +346,8 @@ def _editable(case):
     service.ensure_editable(case)
 
 
-def start(case_id: str, filename: str, raw: bytes, actor: str, use_agent: bool = True) -> dict:
+def start(case_id: str, filename: str, raw: bytes, actor: str, use_agent: bool = True,
+          carry_from: dict | None = None) -> dict:
     """Read an underwriter file, sort every field into a lane, and ask Claude about the uncertain ones."""
     case = _case(case_id)
     _editable(case)
@@ -262,8 +383,17 @@ def start(case_id: str, filename: str, raw: bytes, actor: str, use_agent: bool =
                 f.update(cell=c["cell"], row_label=c["row_label"], value=c["value"], confidence=c["score"],
                          reason=f["reason"] + " Closest label on the sheet.", proposed_by="rules")
 
+    if carry_from:
+        # a new transfer of the same file: a person's decisions on the same cells still hold
+        for k, f in fields.items():
+            old = carry_from["result"]["fields"].get(k) or {}
+            if f["lane"] == "proposed" and old.get("status") in ("accepted", "edited", "rejected") and \
+                    (old.get("cell") == f.get("cell") or old.get("status") == "edited"):
+                f.update({x: old.get(x) for x in ("status", "value", "cell", "decided_by", "decided_at", "note")})
+                f["note"] = ((old.get("note") or "") + f" (carried over from transfer #{carry_from['id']})").strip()
     result = {"template": info["template"], "version": info["version"], "map_file": m["_file"],
               "borrower": info["borrower"], "units": info["units"], "fields": fields,
+              "capital": read_claims(wb, m.get("capital_structure")), "history": read_history(wb, fields),
               "agent": {k: agent_meta.get(k) for k in ("mode", "run_id")} if agent_meta else None}
     _refresh(result, case)
     tid = store.execute(
@@ -331,37 +461,305 @@ def decide(transfer_id: int, field: str, decision: str, actor: str, value: float
     return get(transfer_id)
 
 
-def finalize(transfer_id: int, actor: str) -> dict:
-    """Write the accepted values into a copy of the valuation template. Other inputs come from Valor's data
-    pull when the case has one; otherwise they keep the template's values and are listed for the officer."""
+# ── the plan: what writing the workbook will do ──────────────────────
+
+def _rule_text(rule: dict, fields: dict) -> str:
+    def cell(n):
+        f = fields.get(n) or {}
+        return f.get("cell") or f.get("expected_cell") or n
+    if "ratio" in rule:
+        a, b = rule["ratio"]
+        return f"{cell(a)} ÷ {cell(b)}"
+    if float(rule.get("scale", 1)) != 1:
+        return f"{cell(rule['from'])}, USD thousands to millions"
+    return f"{cell(rule['from'])}, copied"
+
+
+def _range_rows(rng: str) -> tuple[str, int, int, str, str]:
+    sheet, cells = rng.split("!")
+    a, b = cells.split(":")
+    ca, ra = re.match(r"([A-Z]+)(\d+)", a).groups()
+    cb, rb = re.match(r"([A-Z]+)(\d+)", b).groups()
+    return sheet, int(ra), int(rb), ca, cb
+
+
+def plan(t: dict, case: dict) -> dict:
+    """Everything writing the workbook will do, before it is done.
+
+    rows:   one per workbook input cell: value, where it comes from (input file, market data, template default) and
+            how it is derived. Percentile cells that are formulas over a peer list are not overwritten; the row
+            shows what the formula will give.
+    peers:  each peer list pasted into the workbook (range, peers, rows cleared)
+    claims: claim amounts written into the waterfall
+    checks: block (must be fixed first), decide (a person confirms it, with a note), info
+    """
+    from valor import market, service
+    from valor.config import settings
+    from valor.excel.workbook import mapping
+    from valor.workflow import template
+    r = t["result"]
+    wf = case["workflow"]
+    spec = mapping()[wf]
+    cells = spec["inputs"]
+    m = maps()[(r["template"], r["version"])]
+    rules = m["targets"][wf]
+    cfg = settings().get("transfer", {})
+    inputs = {i["key"]: i for g in template(wf)["input_groups"] for i in g.get("inputs", [])}
+    fname = t["filename"]
+    checks: list[dict] = []
+    href = f"/case/{case['id']}"
+
+    if r["status"] != "ready":
+        checks.append({"id": "extract", "severity": "block", "title": "Extraction not settled",
+                       "detail": "Decide the open proposals and clear the blocked items in Extract.", "href": f"{href}/extract"})
+    mst = case["extras"].get("market") or {}
+    tables = service.market_tables(case["id"]) if mst else {}
+    excluded = mst.get("excluded") or {}
+    if not mst:
+        checks.append({"id": "market", "severity": "block", "title": "No market data",
+                       "detail": "Pull the market data for the borrower's sector and confirm it.", "href": f"{href}/market"})
+    elif not mst.get("confirmed_at"):
+        checks.append({"id": "market", "severity": "block", "title": "Market data not confirmed",
+                       "detail": "Check the peers and figures on Market data, then confirm them.", "href": f"{href}/market"})
+    sug = {s["key"]: s for s in market.suggestions(case, tables, excluded)} if mst else {}
+    kept = market.kept(tables, excluded) if mst else {}
+
+    peers, peer_inputs = [], {}
+    for name, pl in market.PEER_LISTS.get(wf, {}).items():
+        sheet, r0, r1, c0, c1 = _range_rows(pl["range"])
+        df = kept.get(name)
+        n = 0 if df is None else len(df)
+        rows = [] if df is None else market.paste_rows(wf, name, df).to_dict("records")
+        peers.append({"table": name, "title": market.TABLES[name][0], "range": pl["range"], "columns": pl["columns"],
+                      "rows": rows, "n_rows": r1 - r0 + 1, "cleared": max(0, r1 - r0 + 1 - n)})
+        for k in pl["inputs"]:
+            peer_inputs[k] = (pl["range"], n)
+        if mst and n > r1 - r0 + 1:
+            checks.append({"id": f"peers_{name}", "severity": "block", "title": f"Too many {market.TABLES[name][0].lower()}",
+                           "detail": f"You kept {n}; the workbook's list {pl['range']} has {r1 - r0 + 1} rows. Leave out "
+                                     f"{n - (r1 - r0 + 1)} on Market data.", "href": f"{href}/market"})
+        elif mst and n == 0:
+            checks.append({"id": f"peers_{name}", "severity": "block", "title": f"No {market.TABLES[name][0].lower()} kept",
+                           "detail": "Keep at least one peer on Market data.", "href": f"{href}/market"})
+        elif mst and n < cfg.get("min_peers", 5):
+            checks.append({"id": f"thin_{name}", "severity": "decide", "title": f"Thin peer set: {n} {market.TABLES[name][0].lower()}",
+                           "detail": f"Percentiles from {n} peers move a lot with one peer. Confirm the set is enough."})
+
+    rows = []
+    for key, ref in cells.items():
+        i = inputs.get(key, {"label": key, "unit": "num", "source": ""})
+        kind, _, arg = i["source"].partition(":")
+        row = {"cell": ref, "input": key, "label": i["label"], "unit": i["unit"], "write": True}
+        if key in r["targets"]:
+            row.update(value=r["targets"][key], source="input file", origin=f"{fname} · {_rule_text(rules[key], r['fields'])}")
+            fl = [r["fields"][n] for n in ([rules[key]["from"]] if "from" in rules[key] else rules[key].get("ratio", []))
+                  if n in r["fields"]]
+            if any(f["lane"] == "proposed" or f["status"] == "edited" for f in fl):
+                row["flag"] = "moved row" if all(f["status"] != "edited" for f in fl) else "typed in"
+        elif key in peer_inputs:
+            rng, n = peer_inputs[key]
+            s_ = sug.get(key) or {}
+            row.update(value=s_.get("value"), source="market data", write=False,
+                       origin=f"formula in the workbook over the {n} peers pasted into {rng}")
+        elif market.is_market(i["source"]):
+            s_ = sug.get(key) or {}
+            row.update(value=s_.get("value"), source="market data", origin=s_.get("ref") or "not pulled")
+        elif kind == "const":
+            row.update(value=float(arg), source="template default", origin="workflow default (config/workflows)")
+        else:
+            row.update(value=None, source="not set", write=False, origin="no source: set it in Excel")
+        rows.append(row)
+
+    claims_rows = []
+    claims = (r.get("capital") or {}).get("claims") or []
+    slots = spec.get("claims") or []
+    if slots:
+        if claims and len(slots) == len(claims) and all(int(a["priority"]) == c["priority"] for a, c in zip(slots, claims)):
+            claims_rows = [{"cell": a["amount_cell"], "input": f"claim.{c['claim_id']}", "label": c["claim_class"],
+                            "slot": a["claim_class"], "value": c["amount_musd"], "origin": f"{fname} · {c['cell']}"}
+                           for a, c in zip(slots, claims)]
+            renamed = [c for c in claims_rows if _norm(c["label"]) != _norm(c["slot"])]
+            if renamed:
+                checks.append({"id": "claims_names", "severity": "decide", "title": "Claims matched by priority, not name",
+                               "detail": "; ".join(f"“{c['label']}” goes to the row for “{c['slot']}”" for c in renamed)})
+        else:
+            checks.append({"id": "claims_layout", "severity": "decide", "title": "Claims do not fit the waterfall rows",
+                           "detail": f"The file lists {len(claims)} claim(s); the workbook has {len(slots)} rows in a fixed "
+                                     "priority order. Nothing is written to the claim rows: set them in Excel."})
+
+    moved = [x for x in rows if x.get("flag")]
+    if moved:
+        checks.append({"id": "moved_rows", "severity": "decide", "title": f"{len(moved)} value(s) from moved rows or typed in",
+                       "detail": "Not where the template expects them, so a person decided each one in Extract: "
+                                 + ", ".join(x["label"] for x in moved) + ". Check them against the file."})
+    for c in r.get("checks", []):
+        if c["severity"] == "warn":
+            checks.append({"id": f"file_{c['check']}", "severity": "decide", "title": "Input file check", "detail": c["detail"]})
+    defaults = [x for x in rows if x["source"] == "template default"]
+    if defaults:
+        checks.append({"id": "defaults", "severity": "decide", "title": f"{len(defaults)} template default(s)",
+                       "detail": ", ".join(f"{x['label']} {_fmt(x['value'], x['unit'])}" for x in defaults)
+                                 + ". Not from the file or the market data. Confirm they fit this deal, or change them in Excel."})
+    if mst.get("as_of"):
+        from datetime import date
+        try:
+            age = (date.today() - date.fromisoformat(str(mst["as_of"])[:10])).days
+        except ValueError:
+            age = 0
+        if age > cfg.get("market_stale_days", 60):
+            checks.append({"id": "stale_market", "severity": "decide", "title": f"Market data is {age} days old",
+                           "detail": f"As of {mst['as_of']}. Pull again, or confirm it is the date the review should use."})
+    fl = r.get("first_line") or {}
+    peer_mid = (sug.get("comps_mid") or {}).get("value") if wf == "performing" else None
+    if wf == "troubled" and sug.get("dist_mult_low") and sug.get("dist_mult_high") and sug["dist_mult_low"]["value"] is not None:
+        peer_mid = (sug["dist_mult_low"]["value"] + sug["dist_mult_high"]["value"]) / 2
+    if fl.get("multiple_used") and peer_mid:
+        gap = (peer_mid - fl["multiple_used"]) / fl["multiple_used"]
+        if abs(gap) > cfg.get("first_line_multiple_gap", 0.25):
+            checks.append({"id": "fl_multiple", "severity": "decide", "title": "Peers far from the first line's multiple",
+                           "detail": f"The first line used {fl['multiple_used']:.1f}x; the kept peers give {peer_mid:.1f}x "
+                                     f"({gap:+.0%}). Expected if the first line chose different peers; say why in the note."})
+    rep = r.get("replication") or {}
+    if rep.get("available") and rep.get("rows"):
+        lines = "; ".join(f"{x['label']}: file {_fmt(x['file'], x['unit'])}, replica {_fmt(x['replica'], x['unit'])}"
+                          + ("" if x["diff"] is None else " (exact)" if abs(x["diff"]) < 5e-5 else f" ({x['diff']:+.2%})")
+                          for x in rep["rows"])
+        if rep["ok"]:
+            checks.append({"id": "replication", "severity": "info", "title": "Replica matches the underwriter's DCF",
+                           "detail": f"The underwriter's assumptions in the bank's workbook give the same results. {lines}."})
+        else:
+            checks.append({"id": "replication", "severity": "decide", "title": "Replica does not match the underwriter's DCF",
+                           "detail": f"The underwriter's own assumptions, written into the bank's workbook with nothing "
+                                     f"else changed, should give the underwriter's results (within "
+                                     f"{rep['tolerance']:.1%}). {lines}. Find out why (discounting convention, a hidden "
+                                     f"adjustment, a different cash-flow definition) before changing any assumption, "
+                                     f"and say what you found."})
+    elif rep.get("available") is False and wf == "performing":
+        checks.append({"id": "replication", "severity": "decide", "title": "No underwriter DCF to replicate",
+                       "detail": "The file has no DCF results, so Valor cannot check the bank's workbook reproduces them."})
+    diffs = []
+    for row in rows:
+        if row["source"] != "input file" or not market.is_market(inputs.get(row["input"], {}).get("source", "")):
+            continue
+        mv = (sug.get(row["input"]) or {}).get("value")
+        if mv is None or row["value"] is None:
+            continue
+        gap = row["value"] - mv
+        material = abs(gap) > 0.0025 if row["unit"] == "pct" else abs(gap) > 0.1 * abs(mv)
+        if material:
+            row["market"] = mv
+            diffs.append(f"{row['label']} {_fmt(row['value'], row['unit'])} (market {_fmt(mv, row['unit'])})")
+    if diffs:
+        checks.append({"id": "uw_vs_market", "severity": "decide", "title": "Underwriter's DCF inputs differ from market data",
+                       "detail": "Written as the underwriter had them, so the replica holds: " + "; ".join(diffs)
+                                 + ". Challenge them in Excel after the transfer if they do not hold."})
+    checks.append({"id": "units", "severity": "info", "title": "Units",
+                   "detail": f"{fname} is in {r.get('units') or 'its stated units'}; amounts are written in USD millions."})
+    for pinfo in peers:
+        if mst and pinfo["cleared"] and len(pinfo["rows"]) <= pinfo["n_rows"]:
+            checks.append({"id": f"clear_{pinfo['table']}", "severity": "info", "title": f"{pinfo['title']}: rows cleared",
+                           "detail": f"{len(pinfo['rows'])} peers fill {pinfo['range']}; the {pinfo['cleared']} row(s) left "
+                                     "over are emptied so the template's own peers do not stay in the list."})
+    acks = r.get("acks") or {}
+    for c in checks:
+        if c["severity"] == "decide":
+            c["ack"] = acks.get(c["id"])
+    ready = not any(c["severity"] == "block" for c in checks) and \
+        all(c.get("ack") for c in checks if c["severity"] == "decide")
+    return {"rows": rows, "peers": peers, "claims": claims_rows, "checks": checks, "ready": ready,
+            "market_as_of": mst.get("as_of")}
+
+
+def _fmt(v, unit):
+    from valor.fmt import fmt
+    return fmt(v, unit)
+
+
+def preview(transfer_id: int, actor: str) -> dict:
+    """Open the preview: the person sees every cell the transfer will write before anything is written."""
     t = get(transfer_id)
     case = _case(t["case_id"])
     _editable(case)
-    r = t["result"]
+    if t["finalized_at"]:
+        raise TransferError("The workbook is already written.")
+    p = plan(t, case)
+    t["result"]["previewed"] = {"by": actor, "at": store.now()}
+    store.execute("UPDATE transfers SET result = ? WHERE id = ?", (json.dumps(t["result"], default=str), transfer_id))
+    store.audit(t["case_id"], actor, "transfer_previewed", details={
+        "transfer_id": transfer_id, "cells": len(p["rows"]), "peers": sum(len(x["rows"]) for x in p["peers"]),
+        "checks": {k: sum(1 for c in p["checks"] if c["severity"] == k) for k in ("block", "decide", "info")}})
+    return get(transfer_id)
+
+
+def acknowledge(transfer_id: int, check_id: str, actor: str, note: str) -> dict:
+    """A person confirms a 'decide' check before the workbook is written. The note goes to the audit trail."""
+    t = get(transfer_id)
+    case = _case(t["case_id"])
+    _editable(case)
+    if t["finalized_at"]:
+        raise TransferError("The workbook is already written.")
+    note = (note or "").strip()
+    if len(note) < 5:
+        raise TransferError("Say why it is fine (a short note).")
+    c = next((c for c in plan(t, case)["checks"] if c["id"] == check_id and c["severity"] == "decide"), None)
+    if not c:
+        raise TransferError("That check is no longer open.")
+    t["result"].setdefault("acks", {})[check_id] = {"by": actor, "at": store.now(), "note": note, "title": c["title"]}
+    store.execute("UPDATE transfers SET result = ? WHERE id = ?", (json.dumps(t["result"], default=str), transfer_id))
+    store.audit(t["case_id"], actor, "transfer_check_confirmed", label=c["title"], rationale=note,
+                details={"transfer_id": transfer_id, "check": check_id, "detail": c["detail"]})
+    return get(transfer_id)
+
+
+def finalize(transfer_id: int, actor: str) -> dict:
+    """Write the plan into a copy of the valuation template: the input file's values, the confirmed market data
+    (single figures into their cells, peers into the workbook's peer lists), template defaults and the claims."""
+    t = get(transfer_id)
+    case = _case(t["case_id"])
+    _editable(case)
     if t["finalized_at"]:
         raise TransferError("Already written.")
-    if r["status"] != "ready":
-        raise TransferError("Decide every proposal and clear every blocked item first." if r["status"] == "review"
-                            else "The transfer is blocked. Fix the items marked blocked first.")
-    from valor.excel.workbook import mapping
-    cells = mapping()[case["workflow"]]["inputs"]
-    from valor import service
-    pulled = service.input_values(case["id"]) if case["data_pulled_at"] else {}
-
+    if not t["result"].get("previewed"):
+        raise TransferError("Preview the transfer first.")
+    p = plan(t, case)
+    if not p["ready"]:
+        blocks = [c["title"] for c in p["checks"] if c["severity"] == "block"]
+        open_ = [c["title"] for c in p["checks"] if c["severity"] == "decide" and not c.get("ack")]
+        raise TransferError(("Fix first: " + "; ".join(blocks) + ". ") * bool(blocks)
+                            + ("Confirm first: " + "; ".join(open_) + ".") * bool(open_))
     out = store.case_dir(case["id"], "workbook") / f"{case['id']}_valuation_v0.xlsx"
     shutil.copyfile(WORKBOOK_PATH, out)
     wb = load_workbook(out)          # formulas kept; Excel recalculates on open
-    written, from_pull, left = [], [], []
-    for key, ref in cells.items():
-        sheet, cell = _split(ref)
-        if key in r["targets"]:
-            wb[sheet][cell] = round(float(r["targets"][key]), 6)
-            written.append({"input": key, "cell": ref, "value": r["targets"][key], "source": "underwriter"})
-        elif key in pulled and pulled[key] is not None:
-            wb[sheet][cell] = float(pulled[key])
-            from_pull.append({"input": key, "cell": ref, "value": pulled[key], "source": "Valor data pull"})
+    written = {"underwriter": [], "market": [], "default": [], "claims": [], "peers": [], "formulas": [], "template": []}
+    kind = {"input file": "underwriter", "market data": "market", "template default": "default"}
+    for row in p["rows"]:
+        sheet, cell = _split(row["cell"])
+        rec = {"input": row["input"], "cell": row["cell"], "value": row["value"], "origin": row["origin"],
+               "label": row["label"], "source": row["source"]}
+        if row["write"] and row["value"] is not None:
+            wb[sheet][cell] = round(float(row["value"]), 6)
+            written[kind[row["source"]]].append(rec)
+        elif row["source"] == "market data":
+            written["formulas"].append(rec)
         else:
-            left.append({"input": key, "cell": ref, "value": wb[sheet][cell].value, "source": "template value, officer to set"})
+            written["template"].append({**rec, "value": wb[sheet][cell].value})
+    for pinfo in p["peers"]:
+        sheet, r0, r1, c0, _c1 = _range_rows(pinfo["range"])
+        first = ord(c0) - ord("A") + 1
+        for i in range(pinfo["n_rows"]):
+            vals = pinfo["rows"][i] if i < len(pinfo["rows"]) else {}
+            for j, col in enumerate(pinfo["columns"]):
+                v = vals.get(col)
+                # set .value directly: cell(value=None) leaves the old value in place
+                wb[sheet].cell(row=r0 + i, column=first + j).value = None if v is None else \
+                    (float(v) if isinstance(v, (int, float)) else str(v))
+        written["peers"].append({"table": pinfo["table"], "range": pinfo["range"], "peers": len(pinfo["rows"]),
+                                 "cleared": pinfo["cleared"]})
+    for c in p["claims"]:
+        sheet, cell = _split(c["cell"])
+        wb[sheet][cell] = round(float(c["value"]), 6)
+        written["claims"].append({"input": c["input"], "cell": c["cell"], "value": c["value"], "origin": c["origin"],
+                                  "label": c["label"], "source": "input file"})
     first = wb.worksheets[0]
     if isinstance(first["A1"].value, str) and "·" in first["A1"].value:
         parts = first["A1"].value.split("·")
@@ -370,16 +768,21 @@ def finalize(transfer_id: int, actor: str) -> dict:
             first["A1"] = "·".join(parts)
     wb.save(out)
     sha = hashlib.sha256(out.read_bytes()).hexdigest()
-    r["written"] = {"underwriter": written, "data_pull": from_pull, "template": left, "sha256": sha}
-    ts = store.now()
+    r = t["result"]
+    r["written"] = {**written, "sha256": sha, "market_as_of": p["market_as_of"]}
     store.execute("UPDATE transfers SET result = ?, output_path = ?, finalized_by = ?, finalized_at = ? WHERE id = ?",
-                  (json.dumps(r, default=str), str(out), actor, ts, transfer_id))
+                  (json.dumps(r, default=str), str(out), actor, store.now(), transfer_id))
     lanes = r["fields"].values()
     store.audit(case["id"], actor, "transfer_finalized", label=out.name,
-                details={"transfer_id": transfer_id, "from_underwriter": len(written), "from_data_pull": len(from_pull),
-                         "left_for_officer": len(left), "proposals_accepted": sum(1 for f in lanes if f["status"] == "accepted" and f["lane"] == "proposed"),
+                details={"transfer_id": transfer_id, "from_underwriter": len(written["underwriter"]),
+                         "from_market": len(written["market"]) + sum(x["peers"] for x in written["peers"]),
+                         "defaults": len(written["default"]), "claims": len(written["claims"]),
+                         "checks_confirmed": list((r.get("acks") or {}).keys()),
+                         "proposals_accepted": sum(1 for f in lanes if f["status"] == "accepted" and f["lane"] == "proposed"),
                          "entered_by_hand": sum(1 for f in lanes if f["status"] == "edited"),
-                         "source_sha256": t["sha256"][:16], "output_sha256": sha[:16]})
+                         "source_sha256": t["sha256"][:16], "output_sha256": sha[:16], "market_as_of": p["market_as_of"]})
+    from valor import service
+    service.init_case_inputs(case["id"], get(transfer_id), actor)
     return get(transfer_id)
 
 
@@ -396,13 +799,20 @@ def report_rows(t: dict) -> list[dict]:
 
 
 def read_back(t: dict) -> dict:
-    """Open the written output workbook and check each pasted value is in its cell."""
+    """Open the written workbook and check every written cell, the pasted peers, and that each percentile formula
+    gives the figure the plan showed."""
     from valor import versions
     if not t.get("output_path"):
         return {"checked": 0, "mismatches": []}
     wf = _case(t["case_id"])["workflow"]
     got, _ = versions.read(Path(t["output_path"]), wf)
     w = t["result"].get("written", {})
-    rows = [*w.get("underwriter", []), *w.get("data_pull", [])]
-    bad = [r for r in rows if got.get(r["input"]) is None or abs(float(got[r["input"]]) - float(r["value"])) > 1e-6 * max(1, abs(float(r["value"])))]
-    return {"checked": len(rows), "mismatches": bad}
+    cached = load_workbook(t["output_path"])
+    rows = [*w.get("underwriter", []), *w.get("data_pull", []), *w.get("market", []), *w.get("default", []),
+            *w.get("formulas", [])]
+    for c in w.get("claims", []):
+        s_, cell = _split(c["cell"])
+        got[c["input"]] = _num(cached[s_][cell].value)
+        rows.append(c)
+    bad = [r for r in rows if r.get("value") is not None and (got.get(r["input"]) is None or abs(float(got[r["input"]]) - float(r["value"])) > 1e-6 * max(1, abs(float(r["value"]))))]
+    return {"checked": len([r for r in rows if r.get("value") is not None]), "mismatches": bad}

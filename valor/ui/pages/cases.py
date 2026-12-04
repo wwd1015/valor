@@ -29,7 +29,8 @@ def _next_step(c: dict, run: dict | None, open_recs: int) -> str:
     from valor.ui.pages import flow
     case = service.get_case(c["id"])
     todo = {"inputs": "Add and confirm the input files", "extract": "Run the extraction",
-            "output": "Write the output workbook", "versions": "Upload workbook versions; mark one final",
+            "market": "Pull and confirm market data", "transfer": "Transfer to the workbook",
+            "versions": "Upload interim valuations; mark one final",
             "findings": "Draft and confirm the findings"}
     for step, text in todo.items():
         state, tone = flow.rail_state(case, step)

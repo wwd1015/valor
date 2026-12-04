@@ -21,12 +21,13 @@ from valor.ui import charts
 from valor.ui.components import (section as _section, checklist, expandable as _expandable, kv_table as _kv_table, agent_voice, badge, df_table, empty_state, kpis, mini, rag_chip, status_badge, step_head,
                                  table, tip, verdict_chip, who)
 from valor.workflow import template
-from valor.ui.pages import flow, option2
+from valor.ui.pages import flow, market, option2
 
 # The valuation and the challenge happen in Excel; the app gathers, extracts, fills, reads versions and reports.
-STEPS = [("inputs", "Inputs"), ("extract", "Extract"), ("output", "Output workbook"), ("versions", "Versions"),
+STEPS = [("inputs", "Inputs"), ("extract", "Extract"), ("market", "Market data"), ("transfer", "Transfer to workbook"),
+         ("versions", "Interim valuations"),
          ("findings", "Findings"), ("approval", "Approval"), ("deliver", "Memo")]
-ALIASES = {"intake": "inputs", "data": "inputs", "scope": "inputs", "documents": "extract", "workbook": "output",
+ALIASES = {"intake": "inputs", "data": "inputs", "scope": "inputs", "documents": "extract", "workbook": "transfer", "output": "transfer",
            "assumptions": "versions", "valuation": "findings", "challenge": "findings", "opinion": "findings",
            "recommendations": "findings", "review": "approval", "report": "deliver", "share": "deliver"}
 
@@ -63,7 +64,7 @@ def _context(case: dict) -> dict:
 
 
 def _rail_state(case: dict, step: str, ctx: dict) -> tuple[str, str]:
-    if step in ("inputs", "extract", "output", "versions", "findings"):
+    if step in ("inputs", "extract", "market", "transfer", "versions", "findings"):
         return flow.rail_state(case, step)
     if step in ("documents", "workbook"):
         return option2.rail_state(case, step)
@@ -114,10 +115,10 @@ def render(case_id: str, step: str, uid: str) -> html.Div:
                           html.Span(str(len(store.audit_trail(case_id))), className="rail-state")],
                          href=f"/case/{case_id}/audit", className="active" if step == "audit" else ""))
 
-    body = {"inputs": flow.inputs_step, "extract": flow.extract_step, "output": flow.output_step,
+    body = {"inputs": flow.inputs_step, "extract": flow.extract_step, "transfer": flow.transfer_step,
             "versions": flow.versions_step, "findings": flow.findings_step, "scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "assumptions": _assumptions, "valuation": _valuation,
             "challenge": _challenge, "opinion": _opinion, "approval": _approval, "deliver": _deliver,
-            "audit": _audit}.get(step, flow.inputs_step)(case, t, uid, ctx)
+            "audit": _audit, "market": market.market_step}.get(step, flow.inputs_step)(case, t, uid, ctx)
     return html.Div([_band(case, t, ctx), _statusline(case, uid, ctx),
                      html.Div([html.Nav(rail, className="rail"), html.Div(body)], className="workspace")])
 

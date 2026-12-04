@@ -80,7 +80,213 @@ def ensure_editable(case: dict) -> None:
         raise ReviewError(f"The case is {case['status']}; it can only be changed after it is sent back.")
 
 
-# ── data pull ────────────────────────────────────────────────────────
+# ── case inputs from the input file ─────────────────────────────────
+
+def init_case_inputs(case_id: str, tr: dict, actor: str) -> dict:
+    """Create the case's inputs once the workbook is written, with the values written into it: facts about the
+    deal (financials, projections, facility, first-line valuation, capital structure) from the input file, market
+    inputs from the confirmed market data, and template defaults. Values a person already changed are kept."""
+    from valor import market, transfer
+    case = get_case(case_id)
+    ensure_editable(case)
+    wf = case["workflow"]
+    t = template(wf)
+    r = tr["result"]
+    fname = tr["filename"]
+    m = transfer.maps()[(r["template"], r["version"])]
+    fields = r["fields"]
+    facts = r.get("deal_facts") or {}
+    claims = (r.get("capital") or {}).get("claims") or []
+    from valor.excel.workbook import mapping
+    cells = mapping()[wf]["inputs"]
+    w = r.get("written") or {}
+    written = {x["input"]: x for kind in ("underwriter", "market", "default", "formulas") for x in w.get(kind, [])
+               if x.get("value") is not None}
+
+    def cells_of(rule: dict) -> str:
+        names = [rule["from"]] if "from" in rule else list(rule.get("ratio", []))
+        return ", ".join(fields[n].get("cell") or fields[n]["expected_cell"] for n in names if n in fields)
+
+    specs = []
+    for g in t["input_groups"]:
+        if g.get("dynamic") == "capital_structure":
+            for c in claims:
+                specs.append({"key": f"claim.{c['claim_id']}", "label": f"P{c['priority']} · {c['claim_class']}",
+                              "unit": "musd", "group": g["id"], "used_by": ["waterfall"], "value": c["amount_musd"],
+                              "ref": f"{fname} · {c['cell']}"})
+            continue
+        for i in g.get("inputs", []):
+            k, src = i["key"], i["source"]
+            kind, _, arg = src.partition(":")
+            if k in written:
+                val, ref = written[k]["value"], f"{written[k]['origin']} · written to {written[k]['cell']}"
+                if written[k]["source"] == "input file":
+                    ref = f"{fname} · {cells_of(m['targets'][wf][k])}"
+                elif written[k]["source"] == "template default":
+                    ref = "Template default"
+            elif k in r["targets"]:
+                val, ref = r["targets"][k], f"{fname} · {cells_of(m['targets'][wf][k])}"
+            elif kind == "deal" and arg in facts:
+                val, ref = facts[arg], f"{fname} · {cells_of(m['deal_facts'][arg])}"
+            elif kind == "debt_ahead" and "debt_ahead" in facts:
+                val, ref = facts["debt_ahead"], f"{fname} · capital structure, claims ranking ahead of the bank"
+            elif kind == "const":
+                val, ref = float(arg), "Template default"
+            elif market.is_market(src):
+                val, ref = None, f"Set in the valuation workbook ({cells.get(k, 'not mapped')}); see Market data"
+            else:
+                val, ref = None, f"Not in {fname}; set in the valuation workbook ({cells.get(k, 'not mapped')})"
+            specs.append({**i, "group": g["id"], "value": val, "ref": ref})
+
+    existing = {x["key"]: x for x in store.rows("SELECT * FROM case_inputs WHERE case_id = ?", (case_id,))}
+    with store.conn() as c:
+        for ord_, sp in enumerate(specs, start=1):
+            prev = existing.get(sp["key"])
+            changed_by_person = prev and prev["value"] is not None and prev["value"] != prev["source_value"]
+            value = prev["value"] if changed_by_person else sp["value"]
+            c.execute("INSERT OR REPLACE INTO case_inputs (case_id, key, label, unit, grp, ord, value, source_value, "
+                      "source_ref, used_by, meta) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (case_id, sp["key"], sp["label"], sp["unit"], sp["group"], ord_, value, sp["value"], sp["ref"],
+                       ",".join(sp.get("used_by", [])), json.dumps({"note": sp.get("note")})))
+        deal = {**case["deal"], **{k: v for k, v in facts.items() if k != "debt_ahead"}}
+        extras = {**case["extras"], "first_line": r.get("first_line") or {}, "history": r.get("history") or {}}
+        c.execute("UPDATE cases SET data_pulled_at = ?, data_source = ?, claims = ?, deal = ?, extras = ?, updated_at = ? "
+                  "WHERE id = ?",
+                  (store.now(), f"Input file: {fname}", json.dumps(claims, default=str), json.dumps(deal, default=str),
+                   json.dumps(extras, default=str), store.now(), case_id))
+    n_left = sum(1 for sp in specs if sp["value"] is None)
+    store.audit(case_id, actor, "case_inputs_set", label=fname, details={
+        "inputs": len(specs), "from_input_file": sum(1 for sp in specs if sp["ref"].startswith(fname)),
+        "template_defaults": sum(1 for sp in specs if sp["ref"] == "Template default"), "set_in_workbook": n_left,
+        "claims": len(claims), "deal_facts": {k: v for k, v in facts.items()}})
+    return {"inputs": len(specs), "set_in_workbook": n_left}
+
+
+def restart_transfer(case_id: str, actor: str, reason: str) -> dict:
+    """Start a new transfer of the input workbook, for when the workbook was written before something changed
+    (market data, a decision, a new version of Valor). Only before the first interim valuation, which is
+    compared with the transferred workbook. Decisions on the same cells are carried over."""
+    from pathlib import Path
+
+    from valor import transfer, versions
+    case = get_case(case_id)
+    ensure_editable(case)
+    if versions.list_versions(case_id):
+        raise ReviewError("Interim valuations are already uploaded and compared with this workbook. Keep it, and make "
+                          "further changes in Excel.")
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ReviewError("Say why the workbook is transferred again (a short note).")
+    old = transfer.latest(case_id)
+    st = input_state(case_id)
+    wb = next((f for f in st.get("files", []) if f["include"] and f["kind"] == "input_workbook"), None)
+    if not wb:
+        raise ReviewError("No input workbook among the confirmed files.")
+    raw = Path(wb["path"]).read_bytes()
+    try:
+        tr = transfer.start(case_id, wb["name"], raw, actor, carry_from=old)
+    except transfer.TransferError as e:
+        raise ReviewError(str(e)) from None
+    store.audit(case_id, actor, "transfer_restarted", rationale=reason,
+                details={"old_transfer": old["id"] if old else None, "new_transfer": tr["id"]})
+    return tr
+
+
+def has_inputs(case_id: str) -> bool:
+    return bool(store.one("SELECT 1 FROM case_inputs WHERE case_id = ? LIMIT 1", (case_id,)))
+
+
+def set_input_from_workbook(case_id: str, key: str, value: float, rationale: str, actor: str, details: dict) -> None:
+    """Carry a final workbook value into the case. An input set only in the workbook (a market input) is filled
+    for the first time; any other input is changed through adjust_input. Both are logged with the reason."""
+    row = store.one("SELECT * FROM case_inputs WHERE case_id = ? AND key = ?", (case_id, key))
+    if row and row["value"] is None:
+        ensure_editable(get_case(case_id))
+        ref = f"Workbook v{details.get('version')} (final), {details.get('cell')}"
+        store.execute("UPDATE case_inputs SET value = ?, source_value = ?, source_ref = ? WHERE case_id = ? AND key = ?",
+                      (float(value), float(value), ref, case_id, key))
+        store.audit(case_id, actor, "workbook_applied", field=key, label=row["label"], old=None, new=float(value),
+                    rationale=rationale, details={"unit": row["unit"], "first_set": True, **details})
+        _touch(case_id)
+        return
+    adjust_input(case_id, key, value, rationale, actor, event="workbook_applied", details=details)
+
+
+# ── market data (not about the deal; reference for the officer) ─────
+
+def market_state(case_id: str) -> dict:
+    return get_case(case_id)["extras"].get("market") or {}
+
+
+def market_tables(case_id: str) -> dict[str, pd.DataFrame]:
+    from valor import market
+    return {k: v for k, v in pulled_tables(case_id).items() if k in market.TABLES}
+
+
+def pull_market(case_id: str, actor: str) -> dict:
+    """Pull market data for the borrower's sector. Rows the officer left out stay left out."""
+    from valor import market
+    case = get_case(case_id)
+    ensure_editable(case)
+    tables, label = market.pull(case["sector"])
+    with store.conn() as c:
+        for name, df in tables.items():
+            c.execute("INSERT OR REPLACE INTO pulled_tables (case_id, name, data) VALUES (?,?,?)",
+                      (case_id, name, df.to_json(orient="records")))
+    rates = tables["rates"]
+    as_of = str(rates["as_of"].max()) if not rates.empty else None
+    old = market_state(case_id)
+    st = {"pulled_at": store.now(), "pulled_by": actor, "source": label, "as_of": as_of, "sector": case["sector"],
+          "excluded": old.get("excluded") or {}, "confirmed_at": None, "confirmed_by": None,
+          "tables": market.provenance(case["sector"], tables)}
+    _set_extras(case_id, "market", st)
+    store.audit(case_id, actor, "market_data_pulled", label=label, details={
+        "sector": case["sector"], "as_of": as_of, "rows": {k: len(v) for k, v in tables.items()}, "repull": bool(old)})
+    return st
+
+
+def set_market_row(case_id: str, table: str, row_id: str, include: bool, actor: str) -> bool:
+    """Keep or leave out one peer (a company or a transaction). Returns False when nothing changed."""
+    from valor import market
+    if table not in market.PEER_TABLES:
+        raise ReviewError("Only peers can be left out.")
+    ensure_editable(get_case(case_id))
+    st = market_state(case_id)
+    if not st:
+        raise ReviewError("Pull the market data first.")
+    ex = {k: list(v) for k, v in (st.get("excluded") or {}).items()}
+    cur = set(ex.get(table, []))
+    if (row_id not in cur) == bool(include):
+        return False
+    (cur.discard if include else cur.add)(row_id)
+    ex[table] = sorted(cur)
+    _set_extras(case_id, "market", {**st, "excluded": ex, "confirmed_at": None, "confirmed_by": None})
+    store.audit(case_id, actor, "market_peer_included" if include else "market_peer_left_out", label=row_id,
+                details={"table": table, "left_out": len(cur)})
+    return True
+
+
+def confirm_market(case_id: str, actor: str) -> dict:
+    """The officer checked the peers and figures; the transfer may now write them into the workbook. Pulling
+    again or changing a peer clears the confirmation."""
+    from valor import market
+    case = get_case(case_id)
+    ensure_editable(case)
+    st = market_state(case_id)
+    if not st:
+        raise ReviewError("Pull the market data first.")
+    sug = market.suggestions(case, market_tables(case_id), st.get("excluded") or {})
+    st = {**st, "confirmed_at": store.now(), "confirmed_by": actor}
+    _set_extras(case_id, "market", st)
+    store.audit(case_id, actor, "market_data_confirmed", label=st.get("as_of"), details={
+        "left_out": st.get("excluded"), "figures": {x["key"]: x["value"] for x in sug}})
+    return st
+
+
+# ── data pull (legacy) ───────────────────────────────────────────────
+# The first version of Valor pulled the deal's own figures from the bank's tables as well. The Excel-first flow
+# does not: facts about the deal come from the input file (init_case_inputs) and market data is reference only
+# (pull_market). Kept for the engine tests and the earlier in-app pages.
 
 def pull_data(case_id: str, actor: str) -> dict:
     case = get_case(case_id)
@@ -196,13 +402,17 @@ def run_valuation(case_id: str, actor: str) -> dict:
     if case["locked"]:
         raise ReviewError("This case is approved and locked.")
     ensure_editable(case)
-    if not case["data_pulled_at"]:
-        raise ReviewError("Pull the data before running the valuation.")
+    if not has_inputs(case_id):
+        raise ReviewError("Write the output workbook first, so the case has its inputs.")
     t = template(case["workflow"])
     values = input_values(case_id)
+    unset = [r["label"] for r in get_inputs(case_id) if r["value"] is None]
+    if unset:
+        raise ReviewError(f"{len(unset)} input(s) are set only in the valuation workbook ({', '.join(unset[:3])}"
+                          f"{'…' if len(unset) > 3 else ''}). Mark a workbook version final first.")
     res = engine_run(t, values, case["claims"], settings()["review"]["first_line_variance_flag"],
                      extras=case["extras"], policy=settings()["policy"])
-    hist = checks_mod.history_from_tables(pulled_tables(case_id))
+    hist = _history(case)
     chk = checks_mod.run(t, values, res, hist, settings()["policy"])
     versions = {m["method"]: m["version"] for m in res["methods"]}
     h = inputs_hash(values)
@@ -216,6 +426,28 @@ def run_valuation(case_id: str, actor: str) -> dict:
     _touch(case_id)
     explain_async(case_id)
     return latest_run(case_id)
+
+
+def _history(case: dict) -> dict:
+    """What the rule checks compare against: earlier years from the input file, peers and recovery benchmarks
+    from the market data (as the officer kept them). The legacy data pull, if a case has one, is used as is."""
+    from valor import market
+    tables = pulled_tables(case["id"])
+    if "financials" in tables:
+        return checks_mod.history_from_tables(tables)
+    h = market.history(tables, (case["extras"].get("market") or {}).get("excluded") or {})
+    fh = case["extras"].get("history") or {}
+    scale = 0.001                                     # the input file's units (USD thousands) to USD millions
+    rev, ebitda = (fh.get("revenue") or {}).get("years") or [], (fh.get("ebitda") or {}).get("years") or []
+    if len(rev) >= 3 and rev[-3]:
+        h["revenue_cagr"] = (rev[-1] / rev[-3]) ** 0.5 - 1
+    ltm_r, ltm_e = (fh.get("revenue") or {}).get("ltm"), (fh.get("ebitda") or {}).get("ltm")
+    if ltm_r and ltm_e is not None:
+        h["ltm_margin"] = ltm_e / ltm_r
+        h["ltm_ebitda"] = ltm_e * scale
+    if ebitda:
+        h["avg3_ebitda"] = sum(ebitda[-3:]) / len(ebitda[-3:]) * scale
+    return h
 
 
 def latest_run(case_id: str) -> dict | None:
@@ -910,13 +1142,13 @@ def scan_inputs(case_id: str, actor: str) -> dict:
         fid = _h.sha1(f"{source}:{p}".encode()).hexdigest()[:10]
         stat = p.stat()
         old = before.get(fid)
-        if old and old.get("mtime") == stat.st_mtime and old.get("size") == stat.st_size:
+        if old and old.get("mtime") == stat.st_mtime and old.get("size") == stat.st_size and "warn" in old:
             files.append(old)
             continue
         c = inputs.classify(p)
         f = {"id": fid, "name": p.name, "path": str(p), "source": source, "size": stat.st_size, "mtime": stat.st_mtime,
-             "kind": c["kind"], "detail": c["detail"], "how": c["how"], "include": c["kind"] != "unsupported",
-             "kind_by": None, "new": bool(st.get("confirmed_at"))}
+             "kind": c["kind"], "detail": c["detail"], "how": c["how"], "warn": c.get("warn"), "note": c.get("note"),
+             "include": c["kind"] != "unsupported" and not c.get("warn"), "kind_by": None, "new": bool(st.get("confirmed_at"))}
         if old and old.get("kind_by"):                      # keep a person's correction
             f.update(kind=old["kind"], kind_by=old["kind_by"], include=old["include"])
         files.append(f)
@@ -952,14 +1184,20 @@ def set_input_file(case_id: str, file_id: str, actor: str, kind: str | None = No
 
 
 def confirm_inputs(case_id: str, actor: str) -> dict:
-    """The person confirms these are all the files for the case."""
+    """The person confirms these are all the files for the case. A file Valor cannot read must be fixed or left out."""
+    from pathlib import Path
     ensure_editable(get_case(case_id))
     st = input_state(case_id)
     used = [f for f in st["files"] if f["include"]]
     if not used:
         raise ReviewError("Add files first: point at the deal's folder or upload them.")
+    blocked = [f for f in used if f.get("warn")]
+    if blocked:
+        raise ReviewError("Fix or leave out: " + "; ".join(f"{f['name']}: {f['warn']}" for f in blocked))
     if not any(f["kind"] == "input_workbook" for f in used):
-        raise ReviewError("No input workbook among the files. Add the underwriter's workbook, or set a file's type.")
+        sheets = [f["name"] for f in st["files"] if Path(f["name"]).suffix.lower() in (".gsheet", ".xls", ".xlsb")]
+        raise ReviewError("No input workbook among the files. Add the underwriter's workbook, or set a file's type."
+                          + (f" {', '.join(sheets)} must be saved as .xlsx or .xlsm first." if sheets else ""))
     for f in st["files"]:
         f["new"] = False
     st = {**st, "confirmed_at": store.now(), "confirmed_by": actor}
@@ -969,8 +1207,9 @@ def confirm_inputs(case_id: str, actor: str) -> dict:
 
 
 def run_extraction(case_id: str, actor: str, use_agent: bool = True) -> dict:
-    """Build the deal profile: the input workbook read by its cell map, the documents read (OCR where needed)
-    with every point checked against its quote, and the bank's data feed for what neither has."""
+    """Read the case's own files: the input workbook by its cell map (figures, facility, first-line valuation,
+    capital structure) and the documents into the deal profile, every point checked against its quote. Nothing is
+    pulled from the bank's tables here; market data is on its own tab."""
     from pathlib import Path
 
     from valor import inputs, profile, transfer
@@ -980,8 +1219,6 @@ def run_extraction(case_id: str, actor: str, use_agent: bool = True) -> dict:
     if not st.get("confirmed_at"):
         raise ReviewError("Confirm the input files first.")
     used = [f for f in st["files"] if f["include"]]
-    if not case["data_pulled_at"]:
-        pull_data(case_id, actor)
     have = {d["sha256"] for d in profile.documents(case_id)}
     added = 0
     import hashlib as _h

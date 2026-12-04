@@ -39,8 +39,24 @@ def start(deal: str, workflow: str, analyst: str) -> str:
     return cid
 
 
+NOTES = {
+    "replication": "Underwriter's model discounts mid-year; the bank's template discounts at year end. The gap is the "
+                   "convention, nothing else.",
+    "defaults": "House weights and private-company discount apply to this deal.",
+    "moved_rows": "Checked each value against the underwriter's file.",
+    "uw_vs_market": "Taken as the underwriter had them; challenged in the interim valuations.",
+    "fl_multiple": "The first line used a narrower peer set; ours is the bank's sector list.",
+}
+
+
 def write_output(cid: str, analyst: str) -> str:
-    tr = transfer.latest(cid)
+    """Market data pulled and confirmed (alongside the extraction), flagged items confirmed, workbook written."""
+    service.pull_market(cid, analyst)
+    service.confirm_market(cid, analyst)
+    tr = transfer.preview(transfer.latest(cid)["id"], analyst)
+    for c in transfer.plan(tr, service.get_case(cid))["checks"]:
+        if c["severity"] == "decide" and not c.get("ack"):
+            transfer.acknowledge(tr["id"], c["id"], analyst, NOTES.get(c["id"], "Checked against the source."))
     return transfer.finalize(tr["id"], analyst)["output_path"]
 
 

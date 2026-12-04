@@ -94,6 +94,18 @@ KINDS = {"update": "Update", "fix": "Fix", "methodology": "New methodology", "ch
          "final": "Final"}
 
 
+def baseline(case_id: str, workflow: str) -> dict | None:
+    """v0: the workbook as the transfer wrote it (the underwriter's figures, the confirmed market data, defaults),
+    before the officer changed anything. The first interim valuation is compared with it."""
+    from valor import transfer
+    tr = transfer.latest(case_id)
+    if not tr or not tr.get("output_path") or not Path(tr["output_path"]).exists():
+        return None
+    inputs, outputs = read(Path(tr["output_path"]), workflow)
+    return {"n": 0, "inputs": inputs, "outputs": outputs, "ts": tr["finalized_at"], "actor": tr["finalized_by"],
+            "filename": Path(tr["output_path"]).name}
+
+
 def upload(case_id: str, filename: str, raw: bytes, note: str, actor: str, kind: str = "update") -> dict:
     """Read a saved version of the officer's workbook. kind says what it is (KINDS); 'final' also marks it final."""
     from valor import service
@@ -113,6 +125,10 @@ def upload(case_id: str, filename: str, raw: bytes, note: str, actor: str, kind:
     path = store.case_dir(case_id, "workbook", "versions") / f"v{n}_{safe}"
     path.write_bytes(raw)
     inputs, outputs = read(path, case["workflow"])
+    if prev is None:
+        b = baseline(case_id, case["workflow"])
+        if b:
+            prev = {"n": 0, "inputs": json.dumps(b["inputs"]), "outputs": json.dumps(b["outputs"])}
     changes = _changes(prev, inputs, outputs, case["workflow"])
     vid = store.execute(
         "INSERT INTO workbook_versions (case_id, n, ts, actor, filename, path, sha256, note, inputs, outputs, changes, kind) "
@@ -156,15 +172,20 @@ def mark_final(version_id: int, actor: str, rationale: str) -> dict:
     rationale = (rationale or "").strip()
     if len(rationale) < 5:
         raise VersionError("Say why this version is final (a short sentence).")
-    if not case["data_pulled_at"]:
-        raise VersionError("Run the extraction first, so Valor has the case's inputs to update.")
+    if not service.has_inputs(case["id"]):
+        raise VersionError("Write the output workbook first, so the case has its inputs.")
     current = service.input_values(case["id"])
+    cells = wbmod.mapping()[case["workflow"]]["inputs"]
+    missing = [k for k, val in v["inputs"].items() if val is None and k in current and current[k] is None]
+    if missing:
+        raise VersionError(f"v{v['n']} leaves {len(missing)} input(s) empty ({', '.join(cells[k] for k in missing[:4])}"
+                           f"{'…' if len(missing) > 4 else ''}). Set them in Excel, upload, then mark it final.")
     applied = []
     for key, val in v["inputs"].items():
-        if val is None or key not in current or current[key] is None or abs(current[key] - val) <= 1e-9:
+        if val is None or key not in current or (current[key] is not None and abs(current[key] - val) <= 1e-9):
             continue
-        service.adjust_input(case["id"], key, val, f"Workbook v{v['n']} (final): {rationale}", actor,
-                             event="workbook_applied", details={"version": v["n"], "sha256": v["sha256"][:16]})
+        service.set_input_from_workbook(case["id"], key, val, f"Workbook v{v['n']} (final): {rationale}", actor,
+                                        details={"version": v["n"], "sha256": v["sha256"][:16], "cell": cells.get(key)})
         applied.append(key)
     store.execute("UPDATE workbook_versions SET final = 0 WHERE case_id = ?", (case["id"],))
     store.execute("UPDATE workbook_versions SET final = 1 WHERE id = ?", (version_id,))

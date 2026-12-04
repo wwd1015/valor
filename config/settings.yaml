@@ -47,6 +47,13 @@ review:
   min_rationale_chars: 10
   allow_self_approval: false                 # maker-checker: the submitter cannot approve
 
+transfer:
+  # checks shown before the workbook is written; a "decide" check needs a person to confirm it
+  min_peers: 5                               # fewer kept peers than this: confirm the peer set
+  market_stale_days: 60                      # market data older than this (by its as-of date): confirm or pull again
+  first_line_multiple_gap: 0.25              # kept peers' median vs the first line's multiple, relative
+  replication_tolerance: 0.005               # the replica of the underwriter's DCF must land within 0.5%
+
 tracker:
   # PLACEHOLDER: the request tracker workbook (.xlsx) in the team's Google Drive folder, synced to this computer by
   # Google Drive for desktop, e.g. "~/Library/CloudStorage/GoogleDrive-<you>/Shared drives/<team>/valuation_requests.xlsx".
