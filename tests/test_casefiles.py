@@ -14,6 +14,9 @@ def laptops(tmp_path, monkeypatch):
         casefiles.flush()
         monkeypatch.setenv("VALOR_DB", str(tmp_path / f"{name}.db"))
         config.settings.cache_clear()
+        s = config.settings()                       # keep the test overrides from conftest
+        s["agent"]["auto_explain"] = False          # no background thread writing to the other laptop's DB
+        s["storage"]["agent_runs_dir"] = str(tmp_path / "agent_runs")
     use("a")
     return use
 
