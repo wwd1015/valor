@@ -181,4 +181,31 @@ def _workbook(case_id: str) -> dict | None:
             "uploaded": v["ts"][:10], "by": v["actor"], "n_versions": len(versions.list_versions(case_id)),
             "mid": o.get("conclusion.mid"), "low": o.get("conclusion.low"), "high": o.get("conclusion.high"),
             "range_text": (f"{money(o['conclusion.mid'])} (range {money(o.get('conclusion.low'))} to {money(o.get('conclusion.high'))})"
-                           if o.get("conclusion.mid") is not None else None)}
+                           if o.get("conclusion.mid") is not None else None),
+            "history": [{"n": x["n"], "kind": x["kind_label"], "by": _name(x["actor"]), "date": str(x["ts"])[:10], "note": x["note"],
+                         "changed": 0 if x["changes"].get("first") else len(x["changes"].get("inputs", [])),
+                         "value": money(_vmid(x["outputs"]))} for x in versions.list_versions(case_id)],
+            "confirmations": _confirmations(case_id)}
+
+
+def _name(uid: str) -> str:
+    from valor.config import user
+    try:
+        return user(uid)["name"]
+    except Exception:  # noqa: BLE001
+        return uid
+
+
+def _vmid(o: dict):
+    if o.get("conclusion.mid") is not None:
+        return o["conclusion.mid"]
+    if o.get("liquidation.low") is not None and o.get("liquidation.high") is not None:
+        return (o["liquidation.low"] + o["liquidation.high"]) / 2
+    return None
+
+
+def _confirmations(case_id: str) -> list[dict]:
+    from valor import service
+    f = service.get_case(case_id)["extras"].get("findings") or {}
+    return [{"name": c["name"], "response": "Confirmed" if c["response"] == "confirmed" else "Asked for changes",
+             "note": c.get("note") or "", "date": str(c["at"])[:10]} for c in f.get("confirmations", [])]

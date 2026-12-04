@@ -21,12 +21,14 @@ from valor.ui import charts
 from valor.ui.components import (section as _section, checklist, expandable as _expandable, kv_table as _kv_table, agent_voice, badge, df_table, empty_state, kpis, mini, rag_chip, status_badge, step_head,
                                  table, tip, verdict_chip, who)
 from valor.workflow import template
-from valor.ui.pages import option2
+from valor.ui.pages import flow, option2
 
-STEPS = [("scope", "Scope"), ("documents", "Documents"), ("workbook", "Workbook"), ("assumptions", "Assumptions"), ("valuation", "Valuation"),
-         ("challenge", "Challenge"), ("opinion", "Opinion"), ("approval", "Approval"), ("deliver", "Deliver")]
-ALIASES = {"intake": "scope", "data": "scope", "inputs": "assumptions", "recommendations": "challenge",
-           "review": "approval", "report": "deliver", "share": "deliver"}
+# The valuation and the challenge happen in Excel; the app gathers, extracts, fills, reads versions and reports.
+STEPS = [("inputs", "Inputs"), ("extract", "Extract"), ("output", "Output workbook"), ("versions", "Versions"),
+         ("findings", "Findings"), ("approval", "Approval"), ("deliver", "Memo")]
+ALIASES = {"intake": "inputs", "data": "inputs", "scope": "inputs", "documents": "extract", "workbook": "output",
+           "assumptions": "versions", "valuation": "findings", "challenge": "findings", "opinion": "findings",
+           "recommendations": "findings", "review": "approval", "report": "deliver", "share": "deliver"}
 
 
 def act(name: str) -> dict:
@@ -61,6 +63,8 @@ def _context(case: dict) -> dict:
 
 
 def _rail_state(case: dict, step: str, ctx: dict) -> tuple[str, str]:
+    if step in ("inputs", "extract", "output", "versions", "findings"):
+        return flow.rail_state(case, step)
     if step in ("documents", "workbook"):
         return option2.rail_state(case, step)
     pulled = bool(case["data_pulled_at"])
@@ -110,9 +114,10 @@ def render(case_id: str, step: str, uid: str) -> html.Div:
                           html.Span(str(len(store.audit_trail(case_id))), className="rail-state")],
                          href=f"/case/{case_id}/audit", className="active" if step == "audit" else ""))
 
-    body = {"scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "assumptions": _assumptions, "valuation": _valuation,
+    body = {"inputs": flow.inputs_step, "extract": flow.extract_step, "output": flow.output_step,
+            "versions": flow.versions_step, "findings": flow.findings_step, "scope": _scope, "documents": option2.documents_step, "workbook": option2.workbook_step, "assumptions": _assumptions, "valuation": _valuation,
             "challenge": _challenge, "opinion": _opinion, "approval": _approval, "deliver": _deliver,
-            "audit": _audit}.get(step, _scope)(case, t, uid, ctx)
+            "audit": _audit}.get(step, flow.inputs_step)(case, t, uid, ctx)
     return html.Div([_band(case, t, ctx), _statusline(case, uid, ctx),
                      html.Div([html.Nav(rail, className="rail"), html.Div(body)], className="workspace")])
 
@@ -154,20 +159,20 @@ def _band(case, t, ctx) -> html.Div:
 def _statusline(case, uid=None, ctx=None):
     cid = case["id"]
     if case["locked"]:
-        return html.Div([badge("Locked", "good"), f"Approved by {who(case['approved_by'])}. Read-only; What-if on the Valuation step still works."],
+        return html.Div([badge("Locked", "good"), f"Approved by {who(case['approved_by'])}. Read-only."],
                         className="statusline locked")
     if case["status"] == "submitted":
         me = user(uid) if uid else {}
         reviewer = me.get("role") in ("reviewer", "admin") and uid != case["submitted_by"]
-        return html.Div([f"In review · submitted by {who(case['submitted_by'])} · inputs frozen",
-                         dcc.Link("Challenge an assumption →", href=f"/case/{cid}/valuation#whatif", style={"marginLeft": "auto"}) if reviewer else None],
+        return html.Div([f"In review · submitted by {who(case['submitted_by'])} · frozen",
+                         dcc.Link("Review the findings →", href=f"/case/{cid}/findings", style={"marginLeft": "auto"}) if reviewer else None],
                         className="statusline review")
     if case["status"] == "returned":
         last = [r for r in service.reviews(cid) if r["action"] == "send_back"][-1:]
         n = (ctx or {}).get("open_challenges", 0)
         return html.Div([f"Sent back by {who(last[0]['actor'])}: “{last[0]['comment']}”" if last else "Sent back",
-                         dcc.Link(f"Answer {n} challenge(s) →", href=f"/case/{cid}/challenge", style={"marginLeft": "auto", "whiteSpace": "nowrap"})
-                         if n else None], className="statusline returned")
+                         dcc.Link("Upload a new version →", href=f"/case/{cid}/versions", style={"marginLeft": "auto", "whiteSpace": "nowrap"})],
+                        className="statusline returned")
     return None
 
 

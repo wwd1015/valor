@@ -90,13 +90,20 @@ def _changes(prev: dict | None, inputs: dict, outputs: dict, workflow: str) -> d
     return {"inputs": ch_in, "outputs": ch_out, "first": False, "since": prev["n"]}
 
 
-def upload(case_id: str, filename: str, raw: bytes, note: str, actor: str) -> dict:
+KINDS = {"update": "Update", "fix": "Fix", "methodology": "New methodology", "challenge": "Challenge round",
+         "final": "Final"}
+
+
+def upload(case_id: str, filename: str, raw: bytes, note: str, actor: str, kind: str = "update") -> dict:
+    """Read a saved version of the officer's workbook. kind says what it is (KINDS); 'final' also marks it final."""
     from valor import service
     case = service.get_case(case_id)
     service.ensure_editable(case)
     note = (note or "").strip()
     if len(note) < 5:
-        raise VersionError("Add a one-line note on what this version changes.")
+        raise VersionError("Add a one-line description of what this version changes.")
+    if kind not in KINDS:
+        raise VersionError("Choose what kind of version this is.")
     prev = store.one("SELECT * FROM workbook_versions WHERE case_id = ? ORDER BY n DESC LIMIT 1", (case_id,))
     n = (prev["n"] + 1) if prev else 1
     sha = hashlib.sha256(raw).hexdigest()
@@ -108,13 +115,15 @@ def upload(case_id: str, filename: str, raw: bytes, note: str, actor: str) -> di
     inputs, outputs = read(path, case["workflow"])
     changes = _changes(prev, inputs, outputs, case["workflow"])
     vid = store.execute(
-        "INSERT INTO workbook_versions (case_id, n, ts, actor, filename, path, sha256, note, inputs, outputs, changes) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO workbook_versions (case_id, n, ts, actor, filename, path, sha256, note, inputs, outputs, changes, kind) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (case_id, n, store.now(), actor, filename, str(path), sha, note, json.dumps(inputs), json.dumps(outputs),
-         json.dumps(changes, default=str)))
+         json.dumps(changes, default=str), kind))
     store.audit(case_id, actor, "workbook_version", label=f"v{n} {filename}", rationale=note,
-                details={"version": n, "sha256": sha[:16], "assumptions_changed": len(changes["inputs"]),
+                details={"version": n, "kind": kind, "sha256": sha[:16], "assumptions_changed": len(changes["inputs"]),
                          "concluded_mid": outputs.get("conclusion.mid")})
+    if kind == "final":
+        return mark_final(vid, actor, note)
     return get(vid)
 
 
@@ -124,6 +133,8 @@ def get(version_id: int) -> dict:
         raise VersionError(f"version {version_id} not found")
     for k in ("inputs", "outputs", "changes"):
         v[k] = json.loads(v[k]) if v[k] else {}
+    v["kind"] = v.get("kind") or ("final" if v["final"] else "update")
+    v["kind_label"] = KINDS.get(v["kind"], v["kind"])
     return v
 
 
@@ -146,7 +157,7 @@ def mark_final(version_id: int, actor: str, rationale: str) -> dict:
     if len(rationale) < 5:
         raise VersionError("Say why this version is final (a short sentence).")
     if not case["data_pulled_at"]:
-        raise VersionError("Pull the case data first, so Valor has the case's inputs to update.")
+        raise VersionError("Run the extraction first, so Valor has the case's inputs to update.")
     current = service.input_values(case["id"])
     applied = []
     for key, val in v["inputs"].items():
@@ -160,6 +171,7 @@ def mark_final(version_id: int, actor: str, rationale: str) -> dict:
     store.audit(case["id"], actor, "workbook_final", label=f"v{v['n']}", rationale=rationale,
                 details={"version": v["n"], "sha256": v["sha256"][:16], "inputs_applied": len(applied),
                          "concluded_mid": v["outputs"].get("conclusion.mid")})
+    service.run_valuation(case["id"], actor)          # the engine re-computes the final assumptions as a check
     return {**get(version_id), "applied": applied}
 
 

@@ -8,6 +8,8 @@ All content is invented. Outputs:
   data/mock/underwriter/D-2001_UW-FIN_v1.xlsx        troubled deal, balance sheet tab filled in
   data/mock/loan_docs/D-1001/credit_memo.docx, term_sheet.pdf, site_visit_scan.pdf (an image-only page)
   data/mock/loan_docs/D-2001/credit_memo.docx, term_sheet.pdf
+  data/mock/deal_folders/<deal>/  one folder per deal as it would sit in the team's Google Drive: the
+                                  underwriter workbook, the loan documents and some files Valor does not use
 
 Figures come from the same mock tables the app uses (data/mock/*.csv), in USD thousands, as an
 underwriter's file would hold them.
@@ -27,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 MOCK = ROOT / "data" / "mock"
 OUT_UW = MOCK / "underwriter"
 OUT_DOCS = MOCK / "loan_docs"
+OUT_FOLDERS = MOCK / "deal_folders"
 BOLD = Font(bold=True)
 
 
@@ -229,7 +232,37 @@ def main() -> None:
         write_docx(OUT_DOCS / deal / "credit_memo.docx", f"{names[deal]}: credit memorandum", secs)
         write_pdf(OUT_DOCS / deal / "term_sheet.pdf", [TERMS[deal][:6], TERMS[deal][6:]])
     write_pdf(OUT_DOCS / "D-1001" / "site_visit_scan.pdf", [[]])
-    print("Wrote", OUT_UW, "and", OUT_DOCS)
+    deal_folders()
+    print("Wrote", OUT_UW, OUT_DOCS, "and", OUT_FOLDERS)
+
+
+def deal_folders() -> None:
+    """Mock deal folders, as they would sit in the team's shared Google Drive."""
+    import shutil
+    folders = {
+        "D-1001": [(OUT_UW / "D-1001_UW-FIN_v1_edited.xlsx", "Harbor Point - UW model v1.xlsx"),
+                   (OUT_DOCS / "D-1001" / "credit_memo.docx", "Harbor Point credit memo.docx"),
+                   (OUT_DOCS / "D-1001" / "term_sheet.pdf", "Term sheet - TLB.pdf"),
+                   (OUT_DOCS / "D-1001" / "site_visit_scan.pdf", "Site visit 2026-09 (scan).pdf")],
+        "D-2001": [(OUT_UW / "D-2001_UW-FIN_v1.xlsx", "Ironvale UW model.xlsx"),
+                   (OUT_DOCS / "D-2001" / "credit_memo.docx", "Ironvale credit memo.docx"),
+                   (OUT_DOCS / "D-2001" / "term_sheet.pdf", "Ironvale term sheet.pdf")],
+    }
+    for deal, files in folders.items():
+        d = OUT_FOLDERS / deal
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+        for src, name in files:
+            shutil.copyfile(src, d / name)
+    d = OUT_FOLDERS / "D-1003"
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    underwriter_workbook("D-1003", d / "Bluepeak UW model.xlsx")
+    (d / "call notes.txt").write_text("Call with the relationship manager (MOCK).\n\nSponsor expects ARR growth near 20% "
+                                      "next year. Renewal rates are stable. No covenant concerns raised.\n")
+    (d / "kickoff.pptx").write_bytes(b"PK MOCK presentation placeholder")
 
 
 if __name__ == "__main__":

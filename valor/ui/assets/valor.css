@@ -530,3 +530,9 @@ input.inp.small { padding: 5px 8px; font-size: 0.8125rem; }
 .choice-inline input { margin-right: 6px; }
 .audit-item.rq-event { grid-template-columns: 1fr auto; }
 .audit-item.rq-event .who { white-space: nowrap; color: var(--ink-500); }
+
+/* findings text */
+.findings-md h2 { font-family: var(--font-sans, inherit); font-size: 0.9375rem; font-weight: 600; margin: 16px 0 6px; }
+.findings-md ul { margin: 0 0 4px 18px; padding: 0; }
+.findings-md li { margin: 3px 0; font-size: 0.875rem; line-height: 1.5; }
+.row-muted td { color: var(--ink-400); }

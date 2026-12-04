@@ -53,6 +53,19 @@ No opinion recorded yet.
 {% if workbook %}| Valuation workbook | Version {{ workbook.version }} of {{ workbook.n_versions }} (final), {{ workbook.file | cell }}, uploaded {{ workbook.uploaded }} · sha256 {{ workbook.sha256 }} |
 {% if workbook.range_text %}| Workbook concluded value (official) | {{ workbook.range_text }} USD m |
 {% endif %}{% endif %}
+{% if workbook and workbook.history %}
+{{ "\n" }}## How the valuation developed
+{{ "\n" }}
+| Version | Kind | By | Date | Assumptions changed | Value | Description |
+|---|---|---|---|---|---|---|
+{% for h in workbook.history %}
+| v{{ h.n }} | {{ h.kind }} | {{ h.by }} | {{ h.date }} | {{ h.changed }} | {{ h.value }} | {{ h.note | cell }} |
+{% endfor %}
+{% if workbook.confirmations %}
+{{ "\n" }}**Stakeholder confirmation of the preliminary findings.** {% for c in workbook.confirmations %}{{ c.name }}: {{ c.response }}{% if c.note %} ({{ c.note }}){% endif %}, {{ c.date }}.{% if not loop.last %} {% endif %}{% endfor %}
+{% endif %}
+{{ "\n" }}
+{% endif %}
 {% if deal_profile %}
 {{ "\n" }}## Deal context from the loan documents
 {{ "\n" }}

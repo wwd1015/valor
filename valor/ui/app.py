@@ -183,7 +183,7 @@ def new_create(n, deal_id, wid, uid):
     if not deal_id:
         return no_update, toast("Choose a deal first.", "error")
     cid = service.create_case(deal_id, wid, uid)
-    return f"/case/{cid}/scope", toast(f"Case {cid} created.")
+    return f"/case/{cid}/inputs", toast(f"Case {cid} created. Point it at the deal's folder or upload the files.")
 
 
 # ── new request ──────────────────────────────────────────────────────
@@ -301,6 +301,32 @@ def dispatch(_clicks, field_values, field_ids, path, uid, tick):
             transfer_mod.decide(int(tid), fld, decision, uid, value=None if val in (None, "") else float(val),
                                 note=fields.get(f"tp-note:{fld}") or "")
             msg = {"accept": "Proposal accepted.", "edit": "Value entered.", "reject": "Proposal rejected."}[decision]
+        elif name == "in-folder":
+            st = service.set_input_folder(cid, fields.get("in-folder") or "", uid)
+            msg = f"{len(st['files'])} file(s) found. Check the types, then confirm."
+        elif name == "in-scan":
+            st = service.scan_inputs(cid, uid)
+            msg = f"{len(st['files'])} file(s) found."
+        elif name == "in-confirm":
+            service.confirm_inputs(cid, uid)
+            msg = "Files confirmed. Next: run the extraction."
+        elif name == "ex-run":
+            r = service.run_extraction(cid, uid)
+            tr = r["transfer"]
+            n_open = sum(1 for f in tr["result"]["fields"].values() if f["lane"] == "proposed" and f["status"] == "open") if tr else 0
+            msg = "Extraction done." + (f" {n_open} proposal(s) to decide." if n_open else "")
+        elif name == "fd-draft":
+            service.draft_findings(cid, uid)
+            msg = "Findings drafted from the final version."
+        elif name == "fd-edit":
+            service.edit_findings(cid, fields.get("fd-text") or "", uid)
+            msg = "Findings text saved."
+        elif name == "fd-share":
+            service.findings_share_link(cid, fields.get("fd-to") or "", uid)
+            msg = "Email prepared. Use Open in Gmail; Valor does not send it."
+        elif name == "fd-confirm":
+            service.record_confirmation(cid, fields.get("fd-name") or "", fields.get("fd-resp") or "", fields.get("fd-note") or "", uid)
+            msg = "Answer recorded."
         elif name.startswith("case-keep:"):
             _, ccid, key = name.split(":", 2)
             service.resolve_case_conflict(ccid, key, uid)
@@ -601,13 +627,48 @@ def upload_version(contents, filename, values, ids, path, uid, tick):
     contents, filename = _as_list(contents), _as_list(filename)
     if not contents:
         return no_update, no_update
-    note = {i["name"]: v for i, v in zip(ids, values)}.get("ver-note") or ""
+    f = {i["name"]: v for i, v in zip(ids, values)}
     try:
-        v = versions_mod.upload(_case_id(path), filename[0], _raw(contents[0]), note, uid)
+        v = service.upload_version(_case_id(path), filename[0], _raw(contents[0]), f.get("ver-kind") or "update",
+                                   f.get("ver-note") or "", uid)
     except (versions_mod.VersionError, service.ReviewError) as e:
         return no_update, toast(str(e), "error")
     n = len(v["changes"].get("inputs", []))
-    return (tick or 0) + 1, toast(f"Version {v['n']} read." + ("" if v["changes"].get("first") else f" {n} assumption(s) changed."))
+    return (tick or 0) + 1, toast(f"Version {v['n']} read." + ("" if v["changes"].get("first") else f" {n} assumption(s) changed.")
+                                  + (" Marked final; the engine re-computed it as a check." if v["final"] else ""))
+
+
+@app.callback(Output("tick", "data", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input({"type": "upload", "name": "inp"}, "contents"), State({"type": "upload", "name": "inp"}, "filename"),
+              State("url", "pathname"), State("user", "value"), State("tick", "data"), prevent_initial_call=True)
+def upload_inputs(contents, filename, path, uid, tick):
+    contents, filename = _as_list(contents), _as_list(filename)
+    if not contents:
+        return no_update, no_update
+    try:
+        for c, n in zip(contents, filename):
+            st = service.add_input_file(_case_id(path), n, _raw(c), uid)
+    except service.ReviewError as e:
+        return no_update, toast(str(e), "error")
+    return (tick or 0) + 1, toast(f"{len(contents)} file(s) added; {len(st['files'])} in the list.")
+
+
+@app.callback(Output("tick", "data", allow_duplicate=True), Output("toast", "children", allow_duplicate=True),
+              Input({"type": "in-kind", "id": ALL}, "value"), Input({"type": "in-inc", "id": ALL}, "value"),
+              State("url", "pathname"), State("user", "value"), State("tick", "data"), prevent_initial_call=True)
+def input_file_edit(_kinds, _incs, path, uid, tick):
+    trig = ctx.triggered_id
+    if not trig or not ctx.triggered or ctx.triggered[0]["value"] is None:
+        return no_update, no_update
+    val = ctx.triggered[0]["value"]
+    try:
+        if trig["type"] == "in-kind":
+            changed = service.set_input_file(_case_id(path), trig["id"], uid, kind=val)
+        else:
+            changed = service.set_input_file(_case_id(path), trig["id"], uid, include=bool(val))
+    except service.ReviewError as e:
+        return no_update, toast(str(e), "error")
+    return ((tick or 0) + 1, no_update) if changed else (no_update, no_update)
 
 
 # ── share ────────────────────────────────────────────────────────────

@@ -47,13 +47,13 @@ Left blank, both stay in `var/` on your laptop, which is fine for trying Valor o
 .venv/bin/python scripts/seed_demo_cases.py
 ```
 
-This creates three cases:
+This creates three cases, each reading its files from a mock deal folder in `data/mock/deal_folders/`:
 
-| Case | Borrower | Workflow | State |
+| Case | Borrower | Workflow | Where it stands |
 |---|---|---|---|
-| VAL-2026-0001 | Ironvale Manufacturing | Troubled | Approved and locked |
-| VAL-2026-0002 | Harbor Point Logistics | Performing | Submitted, waiting for a reviewer |
-| VAL-2026-0003 | Bluepeak Software | Performing | Draft |
+| VAL-2026-0001 | Ironvale Manufacturing | Troubled | Two versions, final, findings confirmed, approved and locked, memo written |
+| VAL-2026-0002 | Harbor Point Logistics | Performing | Three versions (methodology, challenge round, final), findings confirmed, submitted and waiting for a reviewer |
+| VAL-2026-0003 | Bluepeak Software | Performing | Folder scanned on the Inputs step; files not confirmed yet |
 
 Then, for demo requests in the tracker workbook (`var/tracker/valuation_requests.xlsx` unless you set
 `tracker.path`):
@@ -78,7 +78,7 @@ To stop it, press `Ctrl+C` in the terminal.
 ### Check it works
 
 ```bash
-.venv/bin/python -m pytest -q                   # expect "48 passed"
+.venv/bin/python -m pytest -q                   # expect "53 passed"
 ```
 
 ---
@@ -94,7 +94,8 @@ To stop it, press `Ctrl+C` in the terminal.
   filter by Needs action, In review or Approved. **Click a card** to see its details and jump into the case.
 - **Inside a case:** the header shows the borrower, status, the traffic light and the opinion, with exposure,
   the first line's value, the second line's value and (for troubled deals) the reserve. The menu on the left lists
-  the nine steps: ✓ means done, an amber number means something to do there.
+  the seven steps (Inputs, Extract, Output workbook, Versions, Findings, Approval, Memo): ✓ means done, an amber
+  number means something to do there.
 - **Throughout:**
   - Hover or tab to an **ⓘ** to see sources and explanations.
   - **Click any card marked ↗** to open its detail; press Esc to close.
@@ -115,6 +116,9 @@ To stop it, press `Ctrl+C` in the terminal.
 | Specific reserve | Troubled deals: bank exposure − present value of the expected recovery (discounted at the loan's rate). |
 | Traffic light | Variance of your value to the first line's: green within 5%, amber 5–15%, red above 15%. |
 | Opinion | Concur, Concur with exceptions (with conditions), or Do not concur. |
+| Input workbook / output workbook | The input workbook is the underwriter's file Valor reads. The output workbook is the valuation workbook Valor fills for the officer, who then works in it in Excel. |
+| Version | A save of the output workbook, uploaded with its kind (update, fix, new methodology, challenge round, final) and a description. |
+| Preliminary findings | Drafted from the final version and shared with stakeholders to confirm before the memo. |
 | Request level | 1, 2 or 3, from the scope grid (deal size band x risk rating band). Higher levels go to more senior reviewers and are expected to take longer. |
 | Timing flag | Late (past the requested date), At risk (projected finish after it), Watch (two business days or less to spare), On track. |
 
@@ -155,62 +159,53 @@ same id, one gets a new id, and the message says which. The copy is moved to `me
 
 ## 5. Walkthrough: analyst
 
-Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (draft).
+Act as **Avery Chen · analyst** and open Bluepeak Software (draft), or start a new case. The valuation work
+itself happens in Excel; Valor handles everything around it.
 
-1. **New case.** Usually a case starts from an assigned request (section 4). To start one directly, choose the valuation request. The workflow is suggested from the deal's risk status
-   (Performing or Troubled). Then **Create case**.
-2. **Scope.**
-   - Press **Pull data**. Valor loads the deal, financials, projections, claims and market data.
-   - Review the first line's package: their EBITDA, multiple, WACC, growth.
-   - Browse the pulled tables in the tabs. **CSV** downloads one table; **Download all (.xlsx)** gives every table
-     plus an Inputs sheet listing each input's source.
-3. **Documents.** (Excel-first flow)
-   - **Add documents**: the credit memo, term sheet and other loan documents, as PDF, Word or text. Try the
-     mock set in `data/mock/loan_docs/D-1001/`. Export Google Docs to PDF or Word first.
-   - **Build profile**. Each section lists points with their document and place. A section the documents do
-     not cover says "Not found". Scanned pages that could not be read are listed under the documents table.
-   - **Edit or remove a point** if the wording is off; give a reason.
-4. **Workbook.** (Excel-first flow)
-   - **Upload underwriter file**. Try `data/mock/underwriter/D-1001_UW-FIN_v1_edited.xlsx`, where an underwriter
-     moved some rows. Mapped fields are copied by rule; for each proposed field, check the cell and value, then
-     **Accept**, enter a value with a note (**Use this value**), or **Reject**.
-   - **Write the valuation workbook**, then **Download valuation workbook** and work in Excel as usual.
-   - After each save, type a note and **Upload a version**. Valor shows what moved and how the value changed.
-   - When you are done, give a reason and **Mark final**. The version's assumptions are carried into the case,
-     each logged with your reason. Re-run the valuation.
-5. **Assumptions.**
-   - Your changes sit at the top. Below is the workbench, one section per group (projections, cash flow,
-     discount rate, multiples, exposure, downside shocks, weights).
-   - Click **Adjust**, or a Y1–Y5 cell, to change a value; a rationale is required. Source values stay visible.
-   - Press **Run valuation** when done.
-6. **Valuation.** Read it top to bottom:
-   - Headline numbers.
-   - **How the value is built:** click a method card for its workings, such as the DCF projection and sensitivity, or
-     the peer set.
-   - **What it means for the loan:** click the downside or policy cards for headroom; for troubled deals, the reserve
-     and claims stack.
-   - **Agent commentary:** written automatically after each run; allow 15–20 s with Claude.
-   - **Review checks.**
-   - **What-if:** try values without saving anything.
-7. **Challenge.**
-   - Compare the first line's assumptions with yours, row by row.
-   - Press **Ask the agent** for recommendations, then Accept, Edit or Reject each one. Edit and Reject need a
-     reason.
-   - Accepted changes become normal audited adjustments. Re-run the valuation afterwards.
-8. **Opinion.**
-   - The rules suggest a verdict. **Draft with agent** writes a rationale, conditions, top risks and questions
-     for the first line.
-   - Edit it, choose the verdict, and press **Save opinion**.
-   - If you re-run the valuation later, save the opinion again.
-9. **Approval.**
-   - The checklist shows what is still missing: a current valuation, decided recommendations, answered
-     challenges, and an opinion on the latest run.
-   - Add a note and **Submit**. The case is then frozen while it is reviewed.
-10. **Deliver.**
-   - Choose a template (full memo, one-page summary or slides) and press **Generate**. Untick "agent narrative"
-     for a faster report without a Claude call.
-   - Download .docx, open the HTML and print it to PDF, or download Markdown.
-   - **Share** pre-fills a Gmail draft for you to edit and send yourself. Valor never sends email.
+1. **New case.** Usually a case starts from an assigned request (section 4). To start one directly, choose the
+   valuation request; the workflow is suggested from the deal's risk status. Then **Create case**.
+2. **Inputs.**
+   - Paste the path of the deal's folder (in your synced Google Drive) and press **Scan folder**. For the demo,
+     Bluepeak already points at `data/mock/deal_folders/D-1003`. Or press **Upload files** to add them one by one.
+   - Check the list. Each file shows the type Valor recognized and why: the input workbook by its template and
+     version, documents by words in their name or first pages. Fix a type in its dropdown, or untick a file to
+     leave it out (the presentation in the demo is not used).
+   - Press **Confirm files**. If files are added to the folder later, **Rescan** and confirm again.
+3. **Extract.**
+   - Press **Run extraction**. Valor reads the input workbook by its cell map, reads the documents into the deal
+     profile, and fills market data and rates from the bank's data feed.
+   - **From the input workbook**: fields found where the map expects them are copied by rule. Where an
+     underwriter moved or renamed a row, check the proposed cell and value, then **Accept**, enter a value with a
+     note (**Use this value**), or **Reject**.
+   - **Deal profile from the documents**: five sections, each point with its document and place. A section the
+     documents do not cover says "Not found". Edit or remove a point if the wording is off; give a reason.
+   - **Review facts** at the top show the review, the exposure and the first line's value and assumptions.
+4. **Output workbook.**
+   - Press **Write the output workbook**. Valor pastes every value, reopens the file and checks each pasted
+     cell (**Read-back check**).
+   - **What was pasted** lists each cell, its value and where it came from (file and cell, or bank data).
+   - **Download output workbook** and work in Excel.
+5. **Versions.**
+   - Each time you save a version in Excel, choose its kind (Update, Fix, New methodology, Challenge round, Final),
+     describe it in a line, and **Upload version**.
+   - **How the value moved** shows every version with who saved it, when, how many assumptions changed and the
+     value. Each version card lists the assumptions that changed since the one before.
+   - Upload the last one as **Final**, or press **Mark final** on any version with a reason. Its assumptions are
+     carried into the case, each logged, and the engine re-computes them as a check.
+6. **Findings.**
+   - Press **Draft findings**. The draft covers the value against the first line, how it developed version by
+     version, the assumptions that moved most, the engine check and the deal context. Edit the text if needed
+     (saving it clears any recorded answers).
+   - Enter the stakeholders' emails and press **Prepare email**, then **Open in Gmail** to send it yourself.
+   - When they answer, record who answered, **Confirmed** or **Asked for changes**, and a note.
+   - Record your **opinion** below: the rules suggest a verdict; choose yours, give a rationale and save it.
+7. **Approval.**
+   - The checklist shows what is missing. Submitting needs a final version, findings drafted from it, at least
+     one confirmation and an opinion.
+   - Add a note and **Submit**. The case is frozen while it is reviewed.
+8. **Memo.**
+   - Choose a template (full memo, one-page summary or slides) and press **Generate**.
+   - Download .docx, open the HTML and print it to PDF, or download Markdown. **Share** pre-fills a Gmail draft.
 
 ---
 
@@ -218,35 +213,28 @@ Act as **Avery Chen · analyst**. Start a new case, or open Bluepeak Software (d
 
 Act as **Morgan Reyes · reviewer** and open Harbor Point Logistics (In review).
 
-1. Read the case: Valuation, Challenge (the first line vs second line table), Opinion, and the Audit trail.
-2. **Challenge an assumption** (link in the yellow bar, or on the Approval step).
-   - It opens **What-if** on the Valuation step. Pick an assumption, enter a value and press **Try it**.
-     Stack as many as you like.
-   - The comparison shows the effect on value, LTV, coverage or reserve, the traffic light, policy breaches and the
-     suggested verdict. Nothing is saved.
-3. Decide on the Approval step:
+1. Read the case: **Versions** for how the value developed and what changed in each round, **Findings** for the
+   draft, the stakeholder answers and the opinion, and the **Audit trail**.
+2. Decide on the Approval step:
    - **Approve and lock:** the case becomes read-only.
-   - **Send back** with a comment, or **Send back with these challenges** from What-if. Each challenge records the
-     analyst's value, your value, its impact and your reason.
+   - **Send back** with a comment saying what to change in the workbook.
 
 You can't approve a case you submitted. Analysts can't approve at all.
 
 ### When a case comes back (analyst)
 
-The red bar says "Answer N challenge(s) →". On the Challenge step:
-- **Accept reviewer value** applies it as an audited adjustment.
-- **Decline with response** requires a written reason.
-
-Then re-run the valuation, re-save the opinion and resubmit.
+The red bar shows the reviewer's comment. Make the change in Excel, upload it as a new version (for example a
+Challenge round or a Fix), mark the new final version, redraft the findings, get them confirmed again and
+resubmit.
 
 ---
 
 ## 7. Troubled deals
 
-Open Ironvale Manufacturing. The flow is the same, but the methods are liquidation analysis and distressed
-going concern, and both run through a **recovery waterfall** by creditor class.
-- The result is the bank's recovery, discounted to present value, and the **specific reserve**.
-- Adjust asset recovery rates, the claims stack, time to recovery and the discount rate on the Assumptions step.
+Open Ironvale Manufacturing. The flow is the same. The workbook's Liquidation tab holds the asset recovery rates,
+wind-down costs and the distressed going-concern multiple, and the claims stack runs through a recovery
+waterfall. The findings report the liquidation recovery and the distressed going-concern range; the memo adds the
+specific reserve.
 
 ---
 
@@ -269,7 +257,9 @@ opinion, submission, approval and report.
 | Buttons or cards don't respond after an update | Hard-refresh the browser tab (Cmd+Shift+R / Ctrl+Shift+R). An open tab keeps the old page code after the server restarts. |
 | `agent: mock` shows although Claude is installed | The `claude` CLI isn't on the app's PATH. Set `VALOR_CLAUDE_BIN=/full/path/to/claude`. |
 | Agent features are slow | Each Claude call takes about 15–20 s and costs roughly $0.08–0.11. Use `VALOR_AGENT_MODE=mock` for demos. |
-| "Inputs changed since this run" | Press **Re-run** on the Valuation step. |
+| "Mark a workbook version final before submitting" | On Versions, upload the last version as Final, or press **Mark final** on one. |
+| "The final version changed after the findings were drafted" | On Findings, press **Redraft**, then get the findings confirmed again. |
+| A file shows the wrong type on Inputs | Pick the right type in its dropdown; Valor keeps your choice when it rescans. |
 | Can't submit | The Approval checklist names what's missing. |
 | Can't approve | Switch **Acting as** to a reviewer who didn't submit the case. |
 | "This case was changed on another laptop as well" | Two people changed the case before Drive synced. At the top of the case, keep one version. The other is saved in the case's `history/` folder. |

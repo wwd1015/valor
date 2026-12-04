@@ -59,7 +59,7 @@ def rail_state(case: dict, step: str) -> tuple[str, str]:
 
 # ── Documents ────────────────────────────────────────────────────────
 
-def documents_step(case, t, uid, ctx):
+def documents_step(case, t, uid, ctx, profile_only: bool = False):
     cid = case["id"]
     ed = _editable(case)
     docs = profile.documents(cid)
@@ -69,6 +69,8 @@ def documents_step(case, t, uid, ctx):
                                        "place; Valor drops any point whose quote it cannot find there. The challenge and the "
                                        "memo read the profile.")],
                      _upload("docs", "Add documents", multiple=True, primary=not docs) if ed else None)
+    if not docs and profile_only:
+        return [section("Deal profile from the documents", html.Div("No loan documents among the input files.", className="muted"))]
     if not docs:
         return html.Div([head, empty_state("Add the credit memo, term sheet and other loan documents (PDF, Word or text). "
                                            "Export Google Docs to PDF or Word first.")])
@@ -87,6 +89,8 @@ def documents_step(case, t, uid, ctx):
 
     build_btn = html.Button("Build profile" if not prof else "Rebuild profile", id=act("profile-build"),
                             className="btn primary" if not prof else "btn small") if ed else None
+    if not prof and profile_only:
+        return [doc_panel]
     if not prof:
         return html.Div([head, doc_panel, section("Deal profile", [empty_state("Not built yet", build_btn)])])
 
@@ -118,6 +122,10 @@ def documents_step(case, t, uid, ctx):
     dropped = (prof["note"] or {}).get("dropped_points")
     note = html.Div(f"{dropped} point(s) were dropped because their quote was not found in the cited place.",
                     className="notice", style={"marginBottom": "10px"}) if dropped else None
+    if profile_only:
+        return [section("Deal profile from the documents", [note, *blocks, editor], right=html.Div(meta, className="chips"),
+                        tip_text="Every point cites its document and place; Valor drops any point whose quote it cannot "
+                                 "find there. A section with nothing found says so."), doc_panel]
     return html.Div([head, section("Deal profile", [note, *blocks, editor], right=html.Div([*meta, build_btn], className="chips")),
                      doc_panel])
 
@@ -136,7 +144,7 @@ def _val(f: dict) -> str:
     return f"{v:.2%}" if abs(v) < 1.5 and f["field"] not in ("revenue", "ebitda") else f"{v:,.0f}"
 
 
-def _transfer_panel(case, tr, ed):
+def _transfer_panel(case, tr, ed, mode: str = "both"):
     r = tr["result"]
     fields = list(r["fields"].values())
     n = {lane: sum(1 for f in fields if f["lane"] == lane) for lane in LANE}
@@ -185,7 +193,9 @@ def _transfer_panel(case, tr, ed):
                           className="fold") if mapped_rows else None
 
     actions = []
-    if tr["finalized_at"]:
+    if mode == "extract":
+        actions = []
+    elif tr["finalized_at"]:
         w = r.get("written", {})
         actions.append(html.A("Download valuation workbook", href=f"/files/workbook/transfer/{tr['id']}", className="btn primary"))
         actions.append(html.Span(f"{len(w.get('underwriter', []))} from the underwriter file, {len(w.get('data_pull', []))} from "
@@ -193,8 +203,13 @@ def _transfer_panel(case, tr, ed):
     elif ed:
         actions.append(html.Button("Write the valuation workbook", id=act(f"tp-finalize:{tr['id']}"),
                                    className="btn primary", disabled=r["status"] != "ready"))
-    actions.append(html.A("Transfer report (CSV)", href=f"/files/workbook/transfer/{tr['id']}.csv", className="btn small"))
-    return section(f"Transfer from {tr['filename']}", [
+    actions.append(html.A("Extraction report (CSV)", href=f"/files/workbook/transfer/{tr['id']}.csv", className="btn small"))
+    title = f"From the input workbook: {tr['filename']}" if mode == "extract" else f"Transfer from {tr['filename']}"
+    if mode == "extract" and tr["finalized_at"]:
+        status_txt, tone = "Decided; written to the output workbook", "good"
+    elif mode == "extract":
+        status_txt = {"ready": "All fields settled", "review": "Proposals to decide", "blocked": "Blocked"}[r["status"]]
+    return section(title, [
         head_kpis,
         html.Div(checks, className="ck-list", style={"margin": "8px 0"}) if checks else None,
         html.Div(review) if review else html.Div("Every field was found where the map expects it.", className="muted"),
