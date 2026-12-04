@@ -393,3 +393,16 @@ def report_rows(t: dict) -> list[dict]:
                      "decided_by": f.get("decided_by"), "note": f.get("note")})
     return rows
 
+
+
+def read_back(t: dict) -> dict:
+    """Open the written output workbook and check each pasted value is in its cell."""
+    from valor import versions
+    if not t.get("output_path"):
+        return {"checked": 0, "mismatches": []}
+    wf = _case(t["case_id"])["workflow"]
+    got, _ = versions.read(Path(t["output_path"]), wf)
+    w = t["result"].get("written", {})
+    rows = [*w.get("underwriter", []), *w.get("data_pull", [])]
+    bad = [r for r in rows if got.get(r["input"]) is None or abs(float(got[r["input"]]) - float(r["value"])) > 1e-6 * max(1, abs(float(r["value"])))]
+    return {"checked": len(rows), "mismatches": bad}

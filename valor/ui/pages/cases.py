@@ -26,14 +26,18 @@ def _next_step(c: dict, run: dict | None, open_recs: int) -> str:
         return "Awaiting checker"
     if c["status"] == "returned":
         return "Sent back to analyst"
-    if not c["data_pulled_at"]:
-        return "Pull data"
-    if not run:
-        return "Run valuation"
-    if open_recs:
-        return f"{open_recs} open recommendation(s)"
-    if not c.get("opinion"):
-        return "Record opinion"
+    from valor.ui.pages import flow
+    case = service.get_case(c["id"])
+    todo = {"inputs": "Add and confirm the input files", "extract": "Run the extraction",
+            "output": "Write the output workbook", "versions": "Upload workbook versions; mark one final",
+            "findings": "Draft and confirm the findings"}
+    for step, text in todo.items():
+        state, tone = flow.rail_state(case, step)
+        if tone != "done":
+            return {"decide": "Decide the extraction proposals", "draft": "Draft the findings",
+                    "to confirm": "Get the findings confirmed"}.get(state, text)
+    if not case.get("opinion"):
+        return "Record the opinion"
     return "Submit for review"
 
 
@@ -93,14 +97,14 @@ def case_card(c: dict) -> tuple:
             html.Div([verdict_chip(opinion["verdict"]), html.Span(f"{n_cond} condition(s)" if n_cond else "", className="muted small")],
                      className="chips"),
             html.Div(opinion["rationale"], className="agent-voice clamp", style={"marginTop": "8px"}),
-            html.Div([f"Opinion by {who(opinion['by'])} · ", dcc.Link("full opinion", href=f"{href}/opinion")], className="muted small"),
+            html.Div([f"Opinion by {who(opinion['by'])} · ", dcc.Link("findings", href=f"{href}/findings")], className="muted small"),
         ], style={"marginTop": "10px"}))
     body = [
         html.Div(tiles, className="cards"),
         html.Div([html.Div([html.Div("Deal", className="eyebrow", style={"marginBottom": "4px"}), facts]),
                   html.Div([html.Div("Where it stands", className="eyebrow", style={"marginBottom": "6px"}), *state])], className="grid-2"),
     ]
-    actions = [dcc.Link("Open case →", href=href, className="btn primary small"), dcc.Link("Valuation", href=f"{href}/valuation", className="btn small"),
+    actions = [dcc.Link("Open case →", href=href, className="btn primary small"), dcc.Link("Versions", href=f"{href}/versions", className="btn small"),
                dcc.Link("Audit trail", href=f"{href}/audit", className="btn small")]
     head_stats = [(measure, money(concl["mid"]) if concl else "—")]
     if vs is not None:

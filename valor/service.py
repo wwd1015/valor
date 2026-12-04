@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 from datetime import datetime
 
@@ -509,6 +510,14 @@ def submit(case_id: str, actor: str, comment: str) -> None:
     open_ch = [c for c in challenges(case_id) if c["status"] == "open"]
     if open_ch:
         raise ReviewError(f"Answer the {len(open_ch)} open reviewer challenge(s) before resubmitting.")
+    from valor import prelim, versions
+    if versions.list_versions(case_id):            # Excel-first flow: a final version and confirmed findings
+        if not versions.final(case_id):
+            raise ReviewError("Mark a workbook version final before submitting.")
+        if prelim.is_stale(case):
+            raise ReviewError("The final version changed after the findings were drafted. Redraft them.")
+        if not prelim.confirmed(case):
+            raise ReviewError("Record at least one stakeholder confirmation of the preliminary findings before submitting.")
     op = case["opinion"]
     if not op:
         raise ReviewError("Record your opinion (Concur / Concur with exceptions / Do not concur) before submitting.")
@@ -841,3 +850,242 @@ def resolve_case_conflict(case_id: str, keep: str, actor: str) -> None:
         casefiles.resolve(case_id, keep, actor)
     except casefiles.CaseConflict as e:
         raise ReviewError(str(e)) from None
+
+
+# ── Excel-first flow: inputs, extraction, versions, preliminary findings ──
+
+def _set_extras(case_id: str, key: str, value) -> None:
+    case = get_case(case_id)
+    extras = {**case["extras"], key: value}
+    store.execute("UPDATE cases SET extras = ?, updated_at = ? WHERE id = ?",
+                  (json.dumps(extras, default=str), store.now(), case_id))
+
+
+def input_state(case_id: str) -> dict:
+    return get_case(case_id)["extras"].get("inputs") or {"folder": None, "files": [], "confirmed_at": None}
+
+
+def set_input_folder(case_id: str, folder: str, actor: str) -> dict:
+    """Point the case at the deal's folder (in the team's synced Google Drive) and scan it."""
+    from pathlib import Path
+    case = get_case(case_id)
+    ensure_editable(case)
+    p = Path(os.path.expanduser((folder or "").strip()))
+    if not str(folder or "").strip() or not p.is_dir():
+        raise ReviewError("That folder was not found on this computer. Check the path, and that Drive has synced it.")
+    st = input_state(case_id)
+    _set_extras(case_id, "inputs", {**st, "folder": str(p.resolve())})
+    store.audit(case_id, actor, "inputs_folder_set", label=str(p.resolve()))
+    return scan_inputs(case_id, actor)
+
+
+def add_input_file(case_id: str, filename: str, raw: bytes, actor: str) -> dict:
+    """Add one file by upload; it is kept in the case's inputs/ folder."""
+    import re as _re
+    from pathlib import Path
+
+    from valor import inputs
+    ensure_editable(get_case(case_id))
+    safe = _re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(filename).name)[:120] or "file"
+    (inputs.uploads_dir(case_id) / safe).write_bytes(raw)
+    store.audit(case_id, actor, "input_uploaded", label=safe)
+    return scan_inputs(case_id, actor)
+
+
+def scan_inputs(case_id: str, actor: str) -> dict:
+    """Recognize every file in the folder and the uploads. Corrections a person made are kept."""
+    import hashlib as _h
+    from pathlib import Path
+
+    from valor import inputs
+    case = get_case(case_id)
+    st = input_state(case_id)
+    before = {f["id"]: f for f in st.get("files", [])}
+    found = []
+    if st.get("folder"):
+        found += [("folder", p) for p in inputs.files_in(Path(st["folder"]))]
+    found += [("upload", p) for p in inputs.files_in(inputs.uploads_dir(case_id), depth=1)]
+    files = []
+    for source, p in found:
+        fid = _h.sha1(f"{source}:{p}".encode()).hexdigest()[:10]
+        stat = p.stat()
+        old = before.get(fid)
+        if old and old.get("mtime") == stat.st_mtime and old.get("size") == stat.st_size:
+            files.append(old)
+            continue
+        c = inputs.classify(p)
+        f = {"id": fid, "name": p.name, "path": str(p), "source": source, "size": stat.st_size, "mtime": stat.st_mtime,
+             "kind": c["kind"], "detail": c["detail"], "how": c["how"], "include": c["kind"] != "unsupported",
+             "kind_by": None, "new": bool(st.get("confirmed_at"))}
+        if old and old.get("kind_by"):                      # keep a person's correction
+            f.update(kind=old["kind"], kind_by=old["kind_by"], include=old["include"])
+        files.append(f)
+    order = list(inputs.KINDS)
+    files.sort(key=lambda f: (order.index(f["kind"]) if f["kind"] in order else 99, f["name"]))
+    st = {**st, "files": files, "scanned_at": store.now()}
+    _set_extras(case_id, "inputs", st)
+    store.audit(case_id, actor, "inputs_scanned", details={"files": len(files),
+                "kinds": {k: sum(1 for f in files if f["kind"] == k) for k in {f["kind"] for f in files}}})
+    return st
+
+
+def set_input_file(case_id: str, file_id: str, actor: str, kind: str | None = None, include: bool | None = None) -> bool:
+    """Correct a file's type or leave it out. Returns False when nothing changed."""
+    from valor import inputs
+    ensure_editable(get_case(case_id))
+    st = input_state(case_id)
+    f = next((f for f in st["files"] if f["id"] == file_id), None)
+    if not f:
+        raise ReviewError("That file is no longer in the list. Rescan.")
+    if (kind is None or kind == f["kind"]) and (include is None or bool(include) == f["include"]):
+        return False
+    if kind is not None:
+        if kind not in inputs.KINDS:
+            raise ReviewError("Unknown file type.")
+        store.audit(case_id, actor, "input_type_set", label=f["name"], old=f["kind"], new=kind)
+        f.update(kind=kind, kind_by=actor, include=kind != "unsupported")
+    if include is not None:
+        f["include"] = bool(include)
+        store.audit(case_id, actor, "input_included" if include else "input_excluded", label=f["name"])
+    _set_extras(case_id, "inputs", st)
+    return True
+
+
+def confirm_inputs(case_id: str, actor: str) -> dict:
+    """The person confirms these are all the files for the case."""
+    ensure_editable(get_case(case_id))
+    st = input_state(case_id)
+    used = [f for f in st["files"] if f["include"]]
+    if not used:
+        raise ReviewError("Add files first: point at the deal's folder or upload them.")
+    if not any(f["kind"] == "input_workbook" for f in used):
+        raise ReviewError("No input workbook among the files. Add the underwriter's workbook, or set a file's type.")
+    for f in st["files"]:
+        f["new"] = False
+    st = {**st, "confirmed_at": store.now(), "confirmed_by": actor}
+    _set_extras(case_id, "inputs", st)
+    store.audit(case_id, actor, "inputs_confirmed", details={"files": [f"{f['name']} ({f['kind']})" for f in used]})
+    return st
+
+
+def run_extraction(case_id: str, actor: str, use_agent: bool = True) -> dict:
+    """Build the deal profile: the input workbook read by its cell map, the documents read (OCR where needed)
+    with every point checked against its quote, and the bank's data feed for what neither has."""
+    from pathlib import Path
+
+    from valor import inputs, profile, transfer
+    case = get_case(case_id)
+    ensure_editable(case)
+    st = input_state(case_id)
+    if not st.get("confirmed_at"):
+        raise ReviewError("Confirm the input files first.")
+    used = [f for f in st["files"] if f["include"]]
+    if not case["data_pulled_at"]:
+        pull_data(case_id, actor)
+    have = {d["sha256"] for d in profile.documents(case_id)}
+    added = 0
+    import hashlib as _h
+    for f in used:
+        if f["kind"] not in inputs.DOC_KINDS or Path(f["path"]).suffix.lower() not in inputs.DOC_EXT:
+            continue
+        raw = Path(f["path"]).read_bytes()
+        if _h.sha256(raw).hexdigest() in have:
+            continue
+        profile.add_document(case_id, f["name"], raw, actor)
+        added += 1
+    prof = profile.build(case_id, actor, use_agent=use_agent) if (added or not profile.current(case_id)) and \
+        profile.documents(case_id) else profile.current(case_id)
+    tr = None
+    wb = next((f for f in used if f["kind"] == "input_workbook"), None)
+    if wb:
+        raw = Path(wb["path"]).read_bytes()
+        last = transfer.latest(case_id)
+        if not last or last["sha256"] != _h.sha256(raw).hexdigest():
+            try:
+                tr = transfer.start(case_id, wb["name"], raw, actor, use_agent=use_agent)
+            except transfer.TransferError as e:
+                raise ReviewError(str(e)) from None
+        else:
+            tr = last
+    store.audit(case_id, actor, "extraction_run", details={"documents_added": added,
+                "profile": bool(prof), "input_workbook": wb["name"] if wb else None,
+                "transfer_status": tr["status"] if tr else None})
+    return {"profile": prof, "transfer": tr}
+
+
+def upload_version(case_id: str, filename: str, raw: bytes, kind: str, note: str, actor: str) -> dict:
+    from valor import versions
+    try:
+        return versions.upload(case_id, filename, raw, note, actor, kind=kind)
+    except versions.VersionError as e:
+        raise ReviewError(str(e)) from None
+
+
+def draft_findings(case_id: str, actor: str) -> dict:
+    from valor import prelim, versions
+    case = get_case(case_id)
+    ensure_editable(case)
+    if not versions.final(case_id):
+        raise ReviewError("Mark a workbook version final first.")
+    d = prelim.draft(case)
+    old = prelim.state(case)
+    st = {"version": d["version"], "title": d["title"], "text": d["text"], "drafted_by": actor,
+          "drafted_at": store.now(), "edited_by": None, "shared": old.get("shared", []), "confirmations": []}
+    _set_extras(case_id, "findings", st)
+    store.audit(case_id, actor, "findings_drafted", label=f"from v{d['version']}",
+                details={"version": d["version"], "previous_confirmations_cleared": len(old.get("confirmations", []))})
+    return st
+
+
+def edit_findings(case_id: str, text: str, actor: str) -> None:
+    from valor import prelim
+    case = get_case(case_id)
+    ensure_editable(case)
+    st = prelim.state(case)
+    if not st.get("text"):
+        raise ReviewError("Draft the findings first.")
+    if len((text or "").strip()) < 20:
+        raise ReviewError("The findings text is empty.")
+    if st.get("confirmations"):
+        store.audit(case_id, actor, "findings_confirmations_cleared", rationale="Findings edited after confirmation.")
+    st = {**st, "text": text.strip(), "edited_by": actor, "edited_at": store.now(), "confirmations": []}
+    _set_extras(case_id, "findings", st)
+    store.audit(case_id, actor, "findings_edited")
+
+
+def findings_share_link(case_id: str, to: str, actor: str) -> str:
+    """A Gmail compose link with the findings, asking for confirmation. Valor never sends email."""
+    from valor import prelim, share
+    case = get_case(case_id)
+    st = prelim.state(case)
+    if not st.get("text"):
+        raise ReviewError("Draft the findings first.")
+    rec = [x.strip() for x in (to or "").replace(";", ",").split(",") if x.strip()]
+    body = (st["text"] + "\n\nPlease reply to confirm these findings, or tell us what to change, so we can finalize "
+            "the memo.")
+    st = {**st, "shared": [*st.get("shared", []), {"to": rec, "by": actor, "at": store.now()}]}
+    _set_extras(case_id, "findings", st)
+    store.audit(case_id, actor, "findings_shared", details={"to": rec})
+    return share.gmail_compose_url(rec, [], f"For confirmation: {st['title']}", body)
+
+
+def record_confirmation(case_id: str, name: str, response: str, note: str, actor: str) -> None:
+    """A stakeholder answered: confirmed, or asked for changes."""
+    from valor import prelim
+    case = get_case(case_id)
+    ensure_editable(case)
+    st = prelim.state(case)
+    if not st.get("text"):
+        raise ReviewError("Draft the findings first.")
+    if not (name or "").strip():
+        raise ReviewError("Who answered?")
+    if response not in ("confirmed", "changes"):
+        raise ReviewError("Choose Confirmed or Asked for changes.")
+    if response == "changes" and len((note or "").strip()) < 5:
+        raise ReviewError("Note what they asked to change.")
+    st = {**st, "confirmations": [*st.get("confirmations", []),
+                                  {"name": name.strip(), "response": response, "note": (note or "").strip(),
+                                   "by": actor, "at": store.now(), "version": st["version"]}]}
+    _set_extras(case_id, "findings", st)
+    store.audit(case_id, actor, "findings_confirmed" if response == "confirmed" else "findings_changes_requested",
+                label=name.strip(), rationale=note or None)

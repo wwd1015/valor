@@ -11,7 +11,7 @@ SQLite). All data is mock; treat the bank as generic and never add real institut
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                                   # 48 tests; must stay green
+.venv/bin/python -m pytest -q                                   # 53 tests; must stay green
 .venv/bin/python -m valor                                       # app on :8050 (VALOR_PORT to change)
 VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude calls
 .venv/bin/python scripts/seed_demo_cases.py                     # demo cases into var/valor.db
@@ -37,7 +37,9 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
    workbook by its cell map (`valor/transfer.py`, `valor/versions.py`). Claude may propose *input* values or
    choose which cell holds a figure (the value is then read from that cell, and a person confirms), and it
    writes prose. Never let model output become a valuation figure. Model prose goes through
-   `valor/agent/numguard.py`. In the Excel-first flow the officer's final workbook holds the official figures.
+   `valor/agent/numguard.py`. The valuation and the challenge happen in Excel: the officer's final workbook holds
+   the official figures, and the engine re-computes the final assumptions as a check. Preliminary findings are a
+   fixed template over figures from the workbook, the versions and the engine.
 2. **Every state change goes through `valor/service.py`** and writes the audit log (`store.audit`). The UI never
    writes to the database directly.
 3. **The audit log is append-only and hash-chained per case** (`valor/store.py`). Don't add UPDATE/DELETE paths or
@@ -45,7 +47,8 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 4. **Every input change needs a rationale.** Adjustments go through `service.adjust_input`, including those
    applied from agent recommendations and reviewer challenges.
 5. **Maker-checker:** the submitter cannot approve (`review.allow_self_approval: false`). Submitted cases are
-   frozen (`ensure_editable`). Approved cases are locked.
+   frozen (`ensure_editable`). Approved cases are locked. With workbook versions, submitting also needs a final
+   version, findings drafted from it and at least one stakeholder confirmation.
 6. **The engine must match the workbook.** `tests/test_workbook_parity.py` must pass. A method module exposes
    `VERSION`, `build_inputs(values, claims)` and `run(inputs) -> MethodResult`.
 7. **Claude is reached only via `claude -p`** in `valor/agent/runner.py` (empty cwd, no tools, JSON schema).
@@ -84,7 +87,10 @@ VALOR_AGENT_MODE=mock .venv/bin/python -m valor                 # no Claude call
 | Transfer lanes and checks | `valor/transfer.py`; the cell-picking task is `transfer_proposals` in `valor/agent/tasks.py` |
 | Workbook versions, change view, final | `valor/versions.py` (reads by `workbook/mapping.yaml`) |
 | Deal profile sections, document reading | `valor/profile.py`; prompt `prompts/deal_profile.md` |
-| Documents and Workbook steps | `valor/ui/pages/option2.py` |
+| Case steps: Inputs, Extract, Output workbook, Versions, Findings | `valor/ui/pages/flow.py`; panels reused from `option2.py` |
+| File recognition (folder scan, types) | `valor/inputs.py`; state in the case's `extras["inputs"]` via `service.scan_inputs` and friends |
+| Preliminary findings and confirmations | `valor/prelim.py`; state in `extras["findings"]` via `service.draft_findings`, `record_confirmation` |
+| Mock deal folders read by the demo | `scripts/build_mock_underwriter.py` -> `data/mock/deal_folders/<deal>/` |
 | Shared case folder: save, load, versions, case ids | `valor/casefiles.py`; `storage.cases_dir` in `config/settings.yaml` |
 | Request tracker: tabs, columns, scope grid, assignment, timing | `valor/tracker.py`; settings under `tracker` in `config/settings.yaml` |
 | Request state changes (intake, sign-off, case link, delivered) | `valor/service.py` (requests section) |

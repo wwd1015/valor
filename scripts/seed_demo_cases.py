@@ -1,49 +1,101 @@
-"""Create demo cases in different states (uses the mock agent, so no Claude calls).
+"""Create demo cases at different points of the Excel-first flow (mock agent, so no Claude calls).
 
     python scripts/seed_demo_cases.py
+
+Each case reads its files from a mock deal folder (data/mock/deal_folders/<deal>), as it would read the deal's
+folder in the team's Google Drive. Workbook versions are made by editing the output workbook, as an officer would
+in Excel.
 """
 
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 os.environ.setdefault("VALOR_AGENT_MODE", "mock")
 
-from valor import service  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
+
+from valor import service, transfer  # noqa: E402
+from valor.excel.workbook import mapping  # noqa: E402
 from valor.report import render  # noqa: E402
+
+FOLDERS = ROOT / "data" / "mock" / "deal_folders"
+TMP = Path(tempfile.mkdtemp(prefix="valor-demo-"))
+
+
+def start(deal: str, workflow: str, analyst: str) -> str:
+    """Inputs and extraction: point at the deal folder, confirm, extract, decide proposals."""
+    cid = service.create_case(deal, workflow, analyst)
+    service.set_input_folder(cid, str(FOLDERS / deal), analyst)
+    service.confirm_inputs(cid, analyst)
+    tr = service.run_extraction(cid, analyst)["transfer"]
+    for k, f in tr["result"]["fields"].items():
+        if f["lane"] == "proposed" and f["status"] == "open":
+            transfer.decide(tr["id"], k, "accept", analyst, note="Checked against the underwriter's renamed row.")
+    return cid
+
+
+def write_output(cid: str, analyst: str) -> str:
+    tr = transfer.latest(cid)
+    return transfer.finalize(tr["id"], analyst)["output_path"]
+
+
+def version(cid: str, base: str, n: int, edits: dict, kind: str, note: str, who: str) -> None:
+    """Save a copy of the output workbook with the officer's edits (by input key) and upload it."""
+    wf = service.get_case(cid)["workflow"]
+    cells = mapping()[wf]["inputs"]
+    p = TMP / f"{cid}_v{n}.xlsx"
+    shutil.copyfile(base, p)
+    wb = load_workbook(p)
+    for key, val in edits.items():
+        sheet, cell = cells[key].split("!")
+        wb[sheet][cell] = val
+    wb.save(p)
+    service.upload_version(cid, f"{service.get_case(cid)['borrower_name']} valuation v{n}.xlsx", p.read_bytes(), kind, note, who)
 
 
 def main():
-    # 1. Approved troubled case with an adjustment and decided recommendations
-    c1 = service.create_case("D-2001", "troubled", "a.chen")
-    service.pull_data(c1, "a.chen")
-    service.adjust_input(c1, "rr_inventory_high", 0.55, "Aged industrial inventory; Q3 appraisal supports a lower high case.", "a.chen")
-    service.run_valuation(c1, "a.chen")
-    service.generate_recommendations(c1, "a.chen")
-    for r in service.recommendations(c1):
-        service.decide_recommendation(r["id"], "reject", "a.chen", note="Noted; addressed in the memo commentary.")
+    # 1. Troubled deal: approved, memo written
+    c1 = start("D-2001", "troubled", "a.chen")
+    out = write_output(c1, "a.chen")
+    e1 = {"rr_inventory_high": 0.55}
+    version(c1, out, 1, e1, "methodology", "Inventory recovery from the Q3 appraisal instead of the generic table", "a.chen")
+    version(c1, out, 2, {**e1, "wind_down_pct": 0.10}, "final", "Wind-down costs raised after the internal challenge", "a.chen")
+    service.draft_findings(c1, "a.chen")
+    service.findings_share_link(c1, "rm.ironvale@example.com, workout.lead@example.com", "a.chen")
+    service.record_confirmation(c1, "Workout lead", "confirmed", "Agreed; reserve to be booked this quarter.", "a.chen")
     service.set_opinion(c1, "a.chen", "concur_with_exceptions",
-                        "Recovery supports a reserve, but the first line's estimate uses a higher EBITDA than the LTM figure.",
-                        ["Exclude the expected customer re-win from recovery EBITDA", "Obtain a fresh inventory appraisal"])
-    service.submit(c1, "a.chen", "Recovery view below first line; inventory haircut applied.")
+                        "Recovery supports a reserve, but the first line's estimate leans on a higher EBITDA than the LTM figure.",
+                        ["Obtain a fresh inventory appraisal before the next review"])
+    service.submit(c1, "a.chen", "Recovery below the first line; inventory haircut applied.")
     service.approve(c1, "m.reyes", "Agree with the recovery estimate.")
     render.generate(c1, "credit_memo.md.j2", "m.reyes", use_agent=False)
 
-    # 2. Performing case submitted and awaiting review
-    c2 = service.create_case("D-1001", "performing", "j.okafor")
-    service.pull_data(c2, "j.okafor")
-    service.adjust_input(c2, "g_y1", 0.06, "Year-1 growth haircut toward the two-year historical CAGR.", "j.okafor")
-    service.run_valuation(c2, "j.okafor")
+    # 2. Performing deal: three versions, findings confirmed, submitted and awaiting review
+    c2 = start("D-1001", "performing", "j.okafor")
+    out = write_output(c2, "j.okafor")
+    e1 = {"erp": 0.06, "size_premium": 0.02}
+    e2 = {**e1, "g_y1": 0.06}
+    version(c2, out, 1, e1, "methodology", "House equity risk premium and size premium", "j.okafor")
+    version(c2, out, 2, e2, "challenge", "Internal challenge: year-1 growth cut toward the two-year history", "j.okafor")
+    version(c2, out, 3, {**e2, "w_comps": 0.30, "w_txn": 0.20}, "final",
+            "More weight on trading comps after the peer review; final", "j.okafor")
+    service.draft_findings(c2, "j.okafor")
+    service.findings_share_link(c2, "rm.harborpoint@example.com", "j.okafor")
+    service.record_confirmation(c2, "Relationship manager", "changes", "Asked us to state the synergy treatment.", "j.okafor")
+    service.record_confirmation(c2, "Relationship manager", "confirmed", "Fine after the call.", "j.okafor")
     service.set_opinion(c2, "j.okafor", "concur_with_exceptions",
-                        "Collateral coverage holds in the downside case, but the first line's EV relies on unrealized synergies.",
-                        ["Exclude CrossDock synergies from collateral EBITDA", "Support the 9.0% WACC"])
-    service.submit(c2, "j.okafor", "First line looks rich versus our DCF.")
+                        "Collateral coverage holds, but the first line's value relies on unrealized synergies.",
+                        ["Exclude synergies from collateral EBITDA"])
+    service.submit(c2, "j.okafor", "Second line well below the first line; growth and discount rate explain most of it.")
 
-    # 3. Performing case in draft with data pulled
+    # 3. Performing deal: folder scanned, files not confirmed yet
     c3 = service.create_case("D-1003", "performing", "a.chen")
-    service.pull_data(c3, "a.chen")
-    service.run_valuation(c3, "a.chen")
+    service.set_input_folder(c3, str(FOLDERS / "D-1003"), "a.chen")
     print("created", c1, c2, c3)
 
 

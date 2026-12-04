@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS transfers (
 );
 CREATE TABLE IF NOT EXISTS workbook_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, n INTEGER, ts TEXT, actor TEXT, filename TEXT, path TEXT,
-  sha256 TEXT, note TEXT, inputs JSON, outputs JSON, changes JSON, final INTEGER DEFAULT 0
+  sha256 TEXT, note TEXT, inputs JSON, outputs JSON, changes JSON, final INTEGER DEFAULT 0, kind TEXT
 );
 CREATE TABLE IF NOT EXISTS case_documents (
   id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, ts TEXT, actor TEXT, filename TEXT, path TEXT, sha256 TEXT,
@@ -93,6 +93,7 @@ CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
 """
 
 MIGRATIONS = ["extras JSON", "opinion JSON"]
+TABLE_MIGRATIONS = [("workbook_versions", "kind TEXT")]
 
 _lock = threading.RLock()
 _initialized: set[str] = set()
@@ -172,6 +173,11 @@ def conn():
             for col in MIGRATIONS:                       # add columns introduced after a DB was created
                 try:
                     c.execute(f"ALTER TABLE cases ADD COLUMN {col}")
+                except sqlite3.OperationalError:
+                    pass
+            for table, col in TABLE_MIGRATIONS:
+                try:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
                 except sqlite3.OperationalError:
                     pass
             _initialized.add(path)
